@@ -1,0 +1,52 @@
+<p align="center">
+  <img src="assets/runner.png" alt="" width="64">
+</p>
+
+<h1 align="center">퇴근 러너</h1>
+
+<p align="center">화면 가장자리를 한 바퀴 돌면 퇴근.</p>
+
+<p align="center">
+  <a href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe"><strong>Windows 내려받기</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://interojo-160907.github.io/clock-out-runner/">설치 안내</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/interojo-160907/clock-out-runner/releases">변경 내역</a>
+</p>
+
+<p align="center">
+  <img src="assets/settings.png" alt="퇴근 러너 설정 창. 출퇴근 시간, 달릴 모니터, 캐릭터 크기와 색상, 휴식 시간을 설정할 수 있습니다." width="470">
+</p>
+
+## 한 바퀴가 하루
+
+러너는 화면 왼쪽 아래에서 출발해서 오른쪽, 위쪽, 왼쪽을 거쳐 제자리로 돌아옵니다. 중간에 컴퓨터를 켜도 그 시각에 맞는 곳에서 시작하고, 점심이나 휴식 시간에는 자리에 앉아 쉽니다.
+
+| 하고 싶은 일 | 사용법 |
+| --- | --- |
+| 퇴근까지 남은 시간 보기 | 러너를 클릭하면 말풍선에 표시됩니다. |
+| 러너 옮기기 | 잡고 끌면 발버둥을 치고, 놓으면 현재 시간에 맞는 궤도 위치로 달려갑니다. |
+| 화면과 러너 고르기 | 달릴 모니터, 크기 세 단계, 검정·흰색·하늘색·주황색 중 하나를 고릅니다. |
+| 바로 한 바퀴 보기 | 설정창의 **한 바퀴 미리보기**를 누릅니다. |
+| 로그인할 때 자동 실행 | 설정창에서 **Windows에 로그인하면 자동으로 실행**을 체크하고 저장합니다. |
+
+## Windows 설치
+
+[실행 파일](https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe)을 내려받아 바로 실행하거나, PowerShell에서 아래 명령으로 설치하세요.
+
+```powershell
+irm https://interojo-160907.github.io/clock-out-runner/install.ps1 | iex
+```
+
+스크립트의 설치 위치는 `%LOCALAPPDATA%\ClockOutRunner`입니다. 설정은 나중에도 작업표시줄의 트레이 아이콘에서 다시 열 수 있습니다. 업데이트할 때는 트레이의 **종료**를 누른 다음 설치 명령을 다시 실행하세요.
+
+지원 환경은 Windows 64비트입니다.
+
+## Windows에서 빌드
+
+```powershell
+python -m pip install -r requirements.txt
+python -m PyInstaller --onefile --windowed --name ClockOutRunner --icon runner.ico edge_runner.py
+```
+
+빌드 결과는 `dist/ClockOutRunner.exe`에 생성됩니다.

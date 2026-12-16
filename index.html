@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="화면 가장자리를 한 바퀴 돌면 퇴근. Windows 데스크톱에 작은 러너를 띄우고 퇴근까지 남은 시간을 보세요.">
+  <meta name="theme-color" content="#eaf2fe">
+  <title>퇴근 러너 · Windows 다운로드</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, "Malgun Gothic", sans-serif; color: #15294a; background: #eaf2fe; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    a { color: inherit; }
+    header, main, footer { width: min(1120px, calc(100% - 40px)); margin: auto; }
+    header { padding: 25px 0; display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; text-decoration: none; }
+    .brand img { width: 40px; height: 40px; }
+    .repo { font-size: .9rem; font-weight: 650; }
+    .hero { display: grid; grid-template-columns: 1fr minmax(0, .92fr); align-items: center; gap: clamp(26px, 6vw, 75px); padding: 45px 0 55px; }
+    h1 { font-size: clamp(2.4rem, 5.5vw, 4.7rem); line-height: 1.12; letter-spacing: -.075em; margin: 0 0 22px; word-break: keep-all; }
+    h2 { font-size: 1.48rem; letter-spacing: -.035em; margin: 0 0 9px; }
+    p { margin: 0; line-height: 1.7; }
+    .intro { max-width: 33ch; color: #385174; word-break: keep-all; font-size: 1.1rem; }
+    .download { display: inline-block; background: #184b9b; color: #fff; text-decoration: none; font-weight: 750; border-radius: 11px; padding: 14px 21px; margin-top: 26px; }
+    .download:hover { background: #133d82; }
+    .preview { display: block; width: 100%; height: auto; border: 1px solid #bdcee6; border-radius: 17px; box-shadow: 0 18px 48px #21466a24; }
+    .install { padding: clamp(19px, 4vw, 34px); background: #fff; border: 1px solid #d2e1f2; border-radius: 16px; }
+    .command { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 15px; align-items: center; }
+    code { display: block; flex: 1 1 25rem; padding: 13px 15px; border-radius: 8px; background: #eef4fd; overflow-wrap: anywhere; font-size: .92rem; }
+    button { border: 1px solid #c7d8f0; background: #f4f8fd; color: #1b3e6f; border-radius: 8px; padding: 12px 16px; font: inherit; cursor: pointer; }
+    :focus-visible { outline: 3px solid #4e7fc3; outline-offset: 3px; }
+    footer { padding: 23px 0 30px; color: #435c7b; font-size: .9rem; }
+    @media (max-width: 720px) { .hero { grid-template-columns: 1fr; padding-top: 27px; } .preview { max-width: 480px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="assets/runner.png" alt="">퇴근 러너</a>
+    <a class="repo" href="https://github.com/interojo-160907/clock-out-runner">GitHub 저장소</a>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <h1>한 바퀴 돌면<br>퇴근.</h1>
+        <p class="intro">작은 러너가 모니터 끝을 따라 달려요. 휴식 시간에는 쉬고, 클릭하면 퇴근까지 남은 시간이 보입니다.</p>
+        <a class="download" href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe">Windows 실행 파일 받기</a>
+      </div>
+      <img class="preview" src="assets/settings.png" width="540" height="568" alt="근무 일정, 모니터, 러너 크기와 색상, 휴식 시간을 고르는 설정 화면">
+    </section>
+    <section class="install" aria-labelledby="install-title">
+      <h2 id="install-title">PowerShell로 설치</h2>
+      <p>Windows PowerShell을 열고 아래 명령을 실행하세요.</p>
+      <div class="command">
+        <code id="install-command">irm https://interojo-160907.github.io/clock-out-runner/install.ps1 | iex</code>
+        <button type="button" id="copy-command">명령 복사</button>
+      </div>
+      <p role="status" id="copy-status"></p>
+    </section>
+  </main>
+  <footer>Windows 64비트 · <a href="https://github.com/interojo-160907/clock-out-runner/releases">변경 내역</a></footer>
+  <script>
+    document.querySelector('#copy-command').addEventListener('click', async () => {
+      const status = document.querySelector('#copy-status');
+      try {
+        await navigator.clipboard.writeText(document.querySelector('#install-command').textContent);
+        status.textContent = '설치 명령을 복사했습니다.';
+      } catch {
+        status.textContent = '명령을 선택해 직접 복사해 주세요.';
+      }
+    });
+  </script>
+</body>
+</html>
