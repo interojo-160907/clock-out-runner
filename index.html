@@ -3,71 +3,99 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="화면 가장자리를 한 바퀴 돌면 퇴근. Windows 데스크톱에 작은 러너를 띄우고 퇴근까지 남은 시간을 보세요.">
-  <meta name="theme-color" content="#eaf2fe">
-  <title>퇴근 러너 · Windows 다운로드</title>
-  <style>
-    :root { color-scheme: light; font-family: system-ui, "Malgun Gothic", sans-serif; color: #15294a; background: #eaf2fe; }
-    * { box-sizing: border-box; }
-    body { margin: 0; }
-    a { color: inherit; }
-    header, main, footer { width: min(1120px, calc(100% - 40px)); margin: auto; }
-    header { padding: 25px 0; display: flex; justify-content: space-between; align-items: center; gap: 14px; }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; text-decoration: none; }
-    .brand img { width: 40px; height: 40px; }
-    .repo { font-size: .9rem; font-weight: 650; }
-    .hero { display: grid; grid-template-columns: 1fr minmax(0, .92fr); align-items: center; gap: clamp(26px, 6vw, 75px); padding: 45px 0 55px; }
-    h1 { font-size: clamp(2.4rem, 5.5vw, 4.7rem); line-height: 1.12; letter-spacing: -.075em; margin: 0 0 22px; word-break: keep-all; }
-    h2 { font-size: 1.48rem; letter-spacing: -.035em; margin: 0 0 9px; }
-    p { margin: 0; line-height: 1.7; }
-    .intro { max-width: 33ch; color: #385174; word-break: keep-all; font-size: 1.1rem; }
-    .download { display: inline-block; background: #184b9b; color: #fff; text-decoration: none; font-weight: 750; border-radius: 11px; padding: 14px 21px; margin-top: 26px; }
-    .download:hover { background: #133d82; }
-    .preview { display: block; width: 100%; height: auto; border: 1px solid #bdcee6; border-radius: 17px; box-shadow: 0 18px 48px #21466a24; }
-    .install { padding: clamp(19px, 4vw, 34px); background: #fff; border: 1px solid #d2e1f2; border-radius: 16px; }
-    .command { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 15px; align-items: center; }
-    code { display: block; flex: 1 1 25rem; padding: 13px 15px; border-radius: 8px; background: #eef4fd; overflow-wrap: anywhere; font-size: .92rem; }
-    button { border: 1px solid #c7d8f0; background: #f4f8fd; color: #1b3e6f; border-radius: 8px; padding: 12px 16px; font: inherit; cursor: pointer; }
-    :focus-visible { outline: 3px solid #4e7fc3; outline-offset: 3px; }
-    footer { padding: 23px 0 30px; color: #435c7b; font-size: .9rem; }
-    @media (max-width: 720px) { .hero { grid-template-columns: 1fr; padding-top: 27px; } .preview { max-width: 480px; } }
-  </style>
+  <meta name="description" content="화면 가장자리를 한 바퀴 돌면 퇴근. Windows용 데스크톱 러너를 미리 보고 내려받으세요.">
+  <meta name="theme-color" content="#171226">
+  <title>퇴근 러너 · 한 바퀴 돌면 퇴근</title>
+  <link rel="icon" href="assets/brand.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&display=swap">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
 </head>
 <body>
-  <header>
-    <a class="brand" href="./"><img src="assets/runner.png" alt="">퇴근 러너</a>
-    <a class="repo" href="https://github.com/interojo-160907/clock-out-runner">GitHub 저장소</a>
+  <header class="site-header shell">
+    <a class="brand" href="./"><span class="brand-mark"><img src="assets/brand.png" width="40" height="40" alt=""></span>퇴근 러너</a>
+    <nav aria-label="주 메뉴">
+      <a href="#preview">미리보기</a>
+      <a href="#install">설치 방법</a>
+      <a href="https://github.com/interojo-160907/clock-out-runner">GitHub</a>
+    </nav>
   </header>
+
   <main>
-    <section class="hero">
-      <div>
-        <h1>한 바퀴 돌면<br>퇴근.</h1>
-        <p class="intro">작은 러너가 모니터 끝을 따라 달려요. 휴식 시간에는 쉬고, 클릭하면 퇴근까지 남은 시간이 보입니다.</p>
-        <a class="download" href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe">Windows 실행 파일 받기</a>
+    <section class="hero shell" aria-labelledby="hero-title">
+      <h1 id="hero-title">한 바퀴 돌면,<br><span>퇴근.</span></h1>
+      <p>화면 가장자리를 달리는 작은 러너.<br>한 바퀴가 끝나면 오늘도 퇴근입니다.</p>
+      <div class="hero-actions">
+        <a class="button primary" href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe">
+          <span class="window-mark" aria-hidden="true"></span>Windows 다운로드
+        </a>
+        <a class="button outlined" href="#preview">러너 미리보기</a>
       </div>
-      <img class="preview" src="assets/settings.png" width="540" height="568" alt="근무 일정, 모니터, 러너 크기와 색상, 휴식 시간을 고르는 설정 화면">
     </section>
-    <section class="install" aria-labelledby="install-title">
-      <h2 id="install-title">PowerShell로 설치</h2>
-      <p>Windows PowerShell을 열고 아래 명령을 실행하세요.</p>
-      <div class="command">
-        <code id="install-command">irm https://interojo-160907.github.io/clock-out-runner/install.ps1 | iex</code>
-        <button type="button" id="copy-command">명령 복사</button>
+
+    <section class="demo shell" id="preview" aria-labelledby="preview-title">
+      <div class="demo-titlebar">
+        <h2 id="preview-title">러너 미리보기</h2>
+        <span class="window-lights" aria-hidden="true"><i></i><i></i><i></i></span>
       </div>
-      <p role="status" id="copy-status"></p>
+      <div class="track-scene">
+        <img class="landscape" src="assets/sunset.webp" width="1774" height="887" alt="">
+        <div class="track" aria-hidden="true"></div>
+        <button class="demo-runner" type="button" aria-label="러너의 남은 시간 보기" aria-controls="demo-bubble">
+          <img src="assets/stride-a.png" width="42" height="42" alt="">
+        </button>
+        <span class="demo-bubble" id="demo-bubble" role="status">퇴근까지 한 바퀴!</span>
+      </div>
+      <div class="demo-controls">
+        <button class="button primary demo-play" type="button"><span class="play-mark" aria-hidden="true"></span><span class="play-label">한 바퀴 재생</span></button>
+        <label class="demo-speed">재생 속도 <input type="range" id="speed" min="1" max="3" step="0.5" value="1" aria-valuetext="1배"></label>
+        <span class="demo-clock" aria-label="예시 근무 시각">09:00 출근</span>
+      </div>
+    </section>
+
+    <section class="settings shell" aria-labelledby="settings-title">
+      <div>
+        <h2 id="settings-title">내 하루에 맞게.</h2>
+        <p>근무 시간과 달릴 모니터를 고르고, 러너의 색과 크기를 바꿔보세요.</p>
+        <dl>
+          <div><dt>출퇴근과 휴식</dt><dd>출퇴근 시간을 정하고, 점심이나 짧은 휴식을 추가하세요. 늦게 켜도 현재 시각에 맞는 위치에서 시작합니다.</dd></div>
+          <div><dt>모니터와 러너 설정</dt><dd>달릴 화면을 고르고, 색상 네 가지와 크기 세 단계 중 원하는 조합을 선택하세요.</dd></div>
+          <div><dt>클릭하고, 잡아 옮기기</dt><dd>클릭하면 남은 시간이 보입니다. 잡고 끌었다 놓으면 현재 시각에 맞는 곳으로 달려가요.</dd></div>
+        </dl>
+      </div>
+      <figure class="settings-shot">
+        <img src="assets/settings.png" width="540" height="564" loading="lazy" alt="퇴근 러너의 실제 설정 창. 근무 일정, 모니터, 러너 크기와 색상, 휴식 시간, 로그인 시 자동 실행을 설정할 수 있습니다.">
+      </figure>
+    </section>
+
+    <section id="install" class="install-band" aria-labelledby="install-title">
+      <div class="install shell">
+        <div>
+          <h2 id="install-title">Windows에서 시작하기</h2>
+          <p>Windows 64비트용 실행 파일을 받아 더블클릭하세요. 나중에는 작업표시줄의 트레이 아이콘에서 설정을 다시 열 수 있어요.</p>
+        </div>
+        <div class="install-actions">
+          <a class="button primary" href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe">
+            <span class="download-mark" aria-hidden="true"></span>실행 파일 받기
+          </a>
+          <div class="command">
+            <code id="install-command">irm https://interojo-160907.github.io/clock-out-runner/install.ps1 | iex</code>
+            <button class="button outlined copy-command" type="button">명령 복사</button>
+          </div>
+          <p class="copy-status" role="status"></p>
+        </div>
+      </div>
     </section>
   </main>
-  <footer>Windows 64비트 · <a href="https://github.com/interojo-160907/clock-out-runner/releases">변경 내역</a></footer>
-  <script>
-    document.querySelector('#copy-command').addEventListener('click', async () => {
-      const status = document.querySelector('#copy-status');
-      try {
-        await navigator.clipboard.writeText(document.querySelector('#install-command').textContent);
-        status.textContent = '설치 명령을 복사했습니다.';
-      } catch {
-        status.textContent = '명령을 선택해 직접 복사해 주세요.';
-      }
-    });
-  </script>
+
+  <footer class="site-footer shell">
+    <a class="brand" href="./">퇴근 러너</a>
+    <nav aria-label="저장소 링크">
+      <a href="https://github.com/interojo-160907/clock-out-runner">GitHub</a>
+      <a href="https://github.com/interojo-160907/clock-out-runner/releases">릴리스</a>
+    </nav>
+  </footer>
 </body>
 </html>

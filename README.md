@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe"><strong>Windows 내려받기</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://interojo-160907.github.io/clock-out-runner/">설치 안내</a>
+  <a href="https://interojo-160907.github.io/clock-out-runner/">소개 및 움직임 미리보기</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/interojo-160907/clock-out-runner/releases">변경 내역</a>
 </p>
