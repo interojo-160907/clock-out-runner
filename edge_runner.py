@@ -9,8 +9,9 @@ import winreg
 from dataclasses import dataclass
 from datetime import date, datetime, time as clock_time, timedelta
 
-from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
     QHeaderView, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
@@ -19,6 +20,12 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "퇴근 러너"
+APP_VERSION = (1, 1, 3)
+VERSION_TEXT = ".".join(map(str, APP_VERSION))
+RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
+RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
+LATEST_RELEASE_API = f"https://api.github.com/repos/{RELEASE_REPOSITORY}/releases/latest"
+RELEASE_EXE = "ClockOutRunner.exe"
 STARTUP_NAME = "ClockOutRunner"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUNNER_SIZE = 24
@@ -64,6 +71,19 @@ QHeaderView::section {
 }
 QCheckBox { color: #354b68; spacing: 8px; }
 """
+
+
+def latest_release(data):
+    tag = data.get("tag_name", "") if isinstance(data, dict) else ""
+    match = re.fullmatch(r"v([0-9]+)\.([0-9]+)\.([0-9]+)", tag) if isinstance(tag, str) else None
+    if match is None:
+        raise ValueError("버전 정보를 읽을 수 없습니다.")
+    assets = data.get("assets", [])
+    if not isinstance(assets, list):
+        raise ValueError("다운로드 정보를 읽을 수 없습니다.")
+    has_exe = any(isinstance(asset, dict) and asset.get("name") == RELEASE_EXE
+                  and asset.get("state") == "uploaded" for asset in assets)
+    return tuple(map(int, match.groups())), tag, has_exe
 
 
 @dataclass(frozen=True)
@@ -808,12 +828,14 @@ class Controller:
         self.preview_color = self.runner_color
 
         self.tray = QSystemTrayIcon(application.windowIcon(), application)
+        self.update_network = QNetworkAccessManager(application)
         self.menu = QMenu()
         self.status = self.menu.addAction(APP_NAME)
         self.status.setEnabled(False)
         self.menu.addSeparator()
         self.menu.addAction("설정", self.show_settings)
         self.menu.addAction("한 바퀴 미리보기", lambda: self.preview(self.monitor))
+        self.update_action = self.menu.addAction("업데이트 확인", self.check_for_updates)
         self.menu.addSeparator()
         self.menu.addAction("종료", application.quit)
         self.tray.setContextMenu(self.menu)
@@ -824,6 +846,52 @@ class Controller:
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.tick()
+
+    def check_for_updates(self):
+        self.update_action.setEnabled(False)
+        self.update_action.setText("업데이트 확인 중…")
+        request = QNetworkRequest(QUrl(LATEST_RELEASE_API))
+        request.setRawHeader(b"Accept", b"application/vnd.github+json")
+        request.setRawHeader(b"User-Agent", f"ClockOutRunner/{VERSION_TEXT}".encode("ascii"))
+        request.setTransferTimeout(8000)
+        request.setAttribute(QNetworkRequest.Attribute.RedirectPolicyAttribute,
+                             QNetworkRequest.RedirectPolicy.SameOriginRedirectPolicy)
+        reply = self.update_network.get(request)
+        reply.finished.connect(lambda: self.show_update_result(reply))
+
+    def show_update_result(self, reply):
+        try:
+            if reply.error() != QNetworkReply.NetworkError.NoError:
+                raise ValueError("지금은 GitHub에 연결할 수 없습니다.")
+            version, tag, has_exe = latest_release(json.loads(bytes(reply.readAll())))
+            if version <= APP_VERSION:
+                QMessageBox.information(self.dialog, "업데이트 확인", f"최신 버전입니다.\n현재 버전 v{VERSION_TEXT}")
+                return
+            release_url = f"{RELEASES_URL}/tag/{tag}"
+            self.update_message(f"현재 버전 v{VERSION_TEXT}\n새 버전 {tag}",
+                                release_url, f"{RELEASES_URL}/download/{tag}/{RELEASE_EXE}" if has_exe else "")
+        except ValueError:
+            self.update_message("업데이트 정보를 가져오지 못했습니다. GitHub에서 직접 확인할 수 있습니다.",
+                                RELEASES_URL)
+        finally:
+            reply.deleteLater()
+            self.update_action.setEnabled(True)
+            self.update_action.setText("업데이트 확인")
+
+    def update_message(self, text, release_url, download_url=""):
+        box = QMessageBox(QMessageBox.Icon.Information, "업데이트 확인", text,
+                          QMessageBox.StandardButton.NoButton, self.dialog)
+        close = box.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(close)
+        release = box.addButton("GitHub 릴리스 보기", QMessageBox.ButtonRole.ActionRole)
+        download = None
+        if download_url:
+            box.setInformativeText("업데이트하려면 트레이에서 퇴근 러너를 종료하고 기존 실행 파일을 새 파일로 교체하세요.")
+            download = box.addButton("새 실행 파일 받기", QMessageBox.ButtonRole.ActionRole)
+        box.exec()
+        selected = box.clickedButton()
+        if selected is not None and (selected is release or selected is download):
+            QDesktopServices.openUrl(QUrl(download_url if selected is download else release_url))
 
     def load_schedule(self):
         if not self.config.contains("schedule"):
@@ -925,6 +993,7 @@ class Controller:
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    app.setApplicationVersion(VERSION_TEXT)
     app.setFont(QFont("Malgun Gothic", 10))
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
