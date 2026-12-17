@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -8,12 +9,12 @@ import winreg
 from dataclasses import dataclass
 from datetime import date, datetime, time as clock_time, timedelta
 
-from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTime, QTimer
+from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
     QHeaderView, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
-    QSystemTrayIcon, QTableWidget, QTimeEdit, QVBoxLayout, QWidget,
+    QSystemTrayIcon, QTableWidget, QVBoxLayout, QWidget,
 )
 
 
@@ -51,11 +52,11 @@ QPushButton:hover { background: #e5effb; border-color: #a7c0de; }
 QPushButton:focus { border-color: #3566ad; }
 QPushButton#save { background: #24539a; color: #ffffff; border-color: #24539a; font-weight: 700; min-width: 66px; }
 QPushButton#save:hover, QPushButton#save:focus { background: #183f7d; border-color: #587fbd; }
-QLineEdit, QTimeEdit, QComboBox {
+QLineEdit, QComboBox {
     color: #192b49; background: #f7fafd; border: 1px solid #d4e0ee;
     border-radius: 7px; padding: 5px 8px; min-height: 18px;
 }
-QLineEdit:focus, QTimeEdit:focus, QComboBox:focus { border-color: #4976b7; }
+QLineEdit:focus, QComboBox:focus { border-color: #4976b7; }
 QTableWidget { color: #192b49; background: #ffffff; border: 0; }
 QTableWidget::item:selected { background: #dceafe; color: #192b49; }
 QHeaderView::section {
@@ -519,15 +520,43 @@ def set_startup(enabled):
             winreg.DeleteValue(key, STARTUP_NAME)
 
 
-def time_field(minutes):
-    editor = QTimeEdit(QTime(minutes // 60, minutes % 60))
-    editor.setDisplayFormat("HH:mm")
-    return editor
+class TimeField(QLineEdit):
+    def __init__(self, label, value):
+        super().__init__()
+        self.setAccessibleName(label)
+        self.setPlaceholderText("0830 또는 08:30")
+        self.setToolTip("24시간제로 입력하세요. 0830이나 8:30은 08:30으로 표시됩니다.")
+        self.set_minutes(value)
+        self.editingFinished.connect(self.format_time)
 
+    def set_minutes(self, value):
+        hours, minutes = divmod(value, 60)
+        self.setText(f"{hours:02d}:{minutes:02d}")
 
-def minutes(editor):
-    value = editor.time()
-    return value.hour() * 60 + value.minute()
+    def parsed_minutes(self):
+        match = re.fullmatch(r"([0-9]{1,2}):?([0-9]{2})", self.text().strip())
+        if match:
+            hours, minutes = map(int, match.groups())
+            if hours < 24 and minutes < 60:
+                return hours * 60 + minutes
+        return None
+
+    def minutes(self):
+        value = self.parsed_minutes()
+        if value is None:
+            self.setFocus()
+            self.selectAll()
+            raise ValueError(f"{self.accessibleName()} 시간을 0830 또는 08:30 형식으로 입력해 주세요.")
+        return value
+
+    def format_time(self):
+        value = self.parsed_minutes()
+        if value is not None:
+            self.set_minutes(value)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        QTimer.singleShot(0, self.selectAll)
 
 
 def screen_id(screen):
@@ -570,8 +599,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(hero)
 
         work_card, work_layout = self.card("근무 일정")
-        self.start = time_field(schedule.start)
-        self.end = time_field(schedule.end)
+        self.start = TimeField("출근", schedule.start)
+        self.end = TimeField("퇴근", schedule.end)
         hours = QHBoxLayout()
         hours.setSpacing(12)
         for name, editor in (("출근", self.start), ("퇴근", self.end)):
@@ -589,7 +618,8 @@ class SettingsDialog(QDialog):
         overtime_row = QHBoxLayout()
         self.overtime_enabled = QCheckBox(f"잔업 추가 ({self.overtime_date:%m/%d})")
         self.overtime_enabled.setChecked(has_overtime)
-        self.overtime_end = time_field(overtime.end if has_overtime else (schedule.end + 120) % 1440)
+        self.overtime_end = TimeField("잔업 종료", overtime.end if has_overtime else (schedule.end + 120) % 1440)
+        self.overtime_end.setMaximumWidth(110)
         self.overtime_end.setEnabled(has_overtime)
         self.overtime_enabled.toggled.connect(self.overtime_end.setEnabled)
         overtime_label = self.label("잔업 종료", "field")
@@ -599,6 +629,15 @@ class SettingsDialog(QDialog):
         overtime_row.addWidget(overtime_label)
         overtime_row.addWidget(self.overtime_end)
         work_layout.addLayout(overtime_row)
+        presets = QHBoxLayout()
+        presets.addWidget(self.label("기본 퇴근 시각 기준", "field"))
+        presets.addStretch()
+        for caption, extra in (("+30분", 30), ("+1시간", 60), ("+2시간", 120)):
+            button = QPushButton(caption)
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda checked=False, offset=extra: self.set_overtime_preset(offset))
+            presets.addWidget(button)
+        work_layout.addLayout(presets)
         self.screens = QComboBox()
         self.screens.addItem("주 모니터 따라가기", "")
         for index, screen in enumerate(QApplication.screens(), 1):
@@ -706,26 +745,37 @@ class SettingsDialog(QDialog):
         row = self.breaks.rowCount()
         self.breaks.insertRow(row)
         self.breaks.setCellWidget(row, 0, QLineEdit(item.name))
-        self.breaks.setCellWidget(row, 1, time_field(item.start))
-        self.breaks.setCellWidget(row, 2, time_field(item.end))
+        self.breaks.setCellWidget(row, 1, TimeField("휴식 시작", item.start))
+        self.breaks.setCellWidget(row, 2, TimeField("휴식 종료", item.end))
         self.breaks.setCurrentCell(row, 0)
 
     def remove_break(self):
         if self.breaks.currentRow() >= 0:
             self.breaks.removeRow(self.breaks.currentRow())
 
-    def save(self):
-        items = tuple(
-            Break(self.breaks.cellWidget(row, 0).text().strip() or "휴식",
-                  minutes(self.breaks.cellWidget(row, 1)), minutes(self.breaks.cellWidget(row, 2)))
-            for row in range(self.breaks.rowCount())
-        )
-        schedule = Schedule(minutes(self.start), minutes(self.end), items)
+    def set_overtime_preset(self, extra):
         try:
+            self.overtime_end.set_minutes((self.end.minutes() + extra) % 1440)
+        except ValueError as exc:
+            self.error.setText(str(exc))
+            self.error.show()
+            return
+        self.overtime_enabled.setChecked(True)
+        self.error.hide()
+
+    def save(self):
+        try:
+            start, end = self.start.minutes(), self.end.minutes()
+            items = tuple(
+                Break(self.breaks.cellWidget(row, 0).text().strip() or "휴식",
+                      self.breaks.cellWidget(row, 1).minutes(), self.breaks.cellWidget(row, 2).minutes())
+                for row in range(self.breaks.rowCount())
+            )
+            schedule = Schedule(start, end, items)
             schedule.offsets()
             overtime = None
             if self.overtime_enabled.isChecked():
-                end = minutes(self.overtime_end)
+                end = self.overtime_end.minutes()
                 schedule.overtime_minutes(end)
                 overtime = Overtime(self.overtime_date, end)
             self.controller.save(schedule, self.screens.currentData(), self.autostart.isChecked(),
