@@ -6,7 +6,7 @@ import sys
 import time
 import winreg
 from dataclasses import dataclass
-from datetime import datetime, time as clock_time, timedelta
+from datetime import date, datetime, time as clock_time, timedelta
 
 from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTime, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -21,6 +21,8 @@ APP_NAME = "퇴근 러너"
 STARTUP_NAME = "ClockOutRunner"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUNNER_SIZE = 24
+WARMUP_MINUTES = 30
+ANNOUNCEMENT_SECONDS = 4
 RUNNER_SIZES = {"small": 18, "medium": RUNNER_SIZE, "large": 32}
 RUNNER_COLORS = {
     "black": ("검정", "#17191d", "#dce4ed"),
@@ -71,6 +73,25 @@ class Break:
 
 
 @dataclass(frozen=True)
+class Overtime:
+    shift_date: date
+    end: int
+
+
+@dataclass(frozen=True)
+class RunnerState:
+    progress: float
+    pose: str
+    label: str
+    click_text: str
+    since: datetime
+    announcement: str = ""
+
+    def announcement_at(self, now):
+        return self.announcement if 0 <= (now - self.since).total_seconds() < ANNOUNCEMENT_SECONDS else ""
+
+
+@dataclass(frozen=True)
 class Schedule:
     start: int = 9 * 60
     end: int = 18 * 60
@@ -94,11 +115,18 @@ class Schedule:
             raise ValueError("달릴 시간이 남도록 휴식 시간을 줄여 주세요.")
         return duration, intervals
 
-    def progress_at(self, now):
-        duration, intervals = self.offsets()
-        start = datetime.combine(now.date(), clock_time(self.start // 60, self.start % 60))
+    def start_on(self, day):
+        return datetime.combine(day, clock_time(self.start // 60, self.start % 60))
+
+    def most_recent_start(self, now):
+        start = self.start_on(now.date())
         if now < start:
             start -= timedelta(days=1)
+        return start
+
+    def progress_at(self, now):
+        duration, intervals = self.offsets()
+        start = self.most_recent_start(now)
         elapsed = (now - start).total_seconds() / 60
         if elapsed >= duration:
             return None
@@ -106,6 +134,70 @@ class Schedule:
         work_duration = duration - sum(end - begin for begin, end, _ in intervals)
         resting = next((name for begin, end, name in intervals if begin <= elapsed < end), "")
         return (elapsed - rest_elapsed) / work_duration, resting, start + timedelta(minutes=duration)
+
+    def overtime_minutes(self, end):
+        regular = (self.end - self.start) % 1440
+        extra = (end - self.end) % 1440
+        if not extra or regular + extra >= 1440:
+            raise ValueError("잔업 종료는 기본 퇴근 이후부터 다음 출근 전까지로 설정해 주세요.")
+        return extra
+
+    def overtime_date(self, now, overtime=None):
+        start = self.most_recent_start(now)
+        end = start + timedelta(minutes=(self.end - self.start) % 1440)
+        if overtime and overtime.shift_date == start.date():
+            end += timedelta(minutes=self.overtime_minutes(overtime.end))
+        return start.date() if now < end else now.date()
+
+    def state_at(self, now, overtime=None):
+        duration, intervals = self.offsets()
+        start = self.most_recent_start(now)
+        regular_end = start + timedelta(minutes=duration)
+        has_overtime = overtime is not None and overtime.shift_date == start.date()
+        end = regular_end + timedelta(minutes=self.overtime_minutes(overtime.end)) if has_overtime else regular_end
+        if now < regular_end:
+            elapsed = (now - start).total_seconds() / 60
+            progress, resting, _ = self.progress_at(now)
+            if resting:
+                begin = next(begin for begin, finish, _ in intervals if begin <= elapsed < finish)
+                return RunnerState(progress, "rest", f"{resting} 중", f"{resting} 시간이에요.",
+                                   start + timedelta(minutes=begin), f"{resting}! 잠시 쉴게요.")
+            resumed = max((finish for _, finish, _ in intervals if finish <= elapsed), default=0)
+            return RunnerState(progress, "run", f"근무 진행률 {progress:.0%}", countdown(end, now),
+                               start + timedelta(minutes=resumed),
+                               "아자! 다시 달려볼까요?" if resumed else "출발! 오늘도 파이팅!")
+        if now < end:
+            progress = (now - regular_end) / (end - regular_end)
+            return RunnerState(progress, "run", f"잔업 진행률 {progress:.0%}", countdown(end, now),
+                               regular_end, "기본 근무 한 바퀴 완료! 잔업 출발!")
+        if (now - end).total_seconds() < ANNOUNCEMENT_SECONDS:
+            return RunnerState(1, "finish", "근무 종료", "퇴근! 오늘도 수고했어요.",
+                               end, "퇴근! 오늘도 수고했어요.")
+        warmup = start + timedelta(days=1, minutes=-WARMUP_MINUTES)
+        if now >= warmup:
+            return RunnerState(0, "warmup", "준비운동 중", "준비운동 중!", warmup)
+        return None
+
+
+def countdown(end, now):
+    hours, minutes = divmod(max(0, math.ceil((end - now).total_seconds() / 60)), 60)
+    return f"퇴근까지 {hours}시간 {minutes}분 남았습니다"
+
+
+def preview_pose(elapsed):
+    if elapsed < 1.5:
+        return 0, "warmup", "준비운동 중!", "준비운동 중!"
+    if elapsed < 4:
+        return (elapsed - 1.5) * 0.15, "run", "한 바퀴 미리보기", (
+            "출발! 오늘도 파이팅!" if elapsed < 3 else ""
+        )
+    if elapsed < 5.7:
+        return 0.375, "rest", "점심 시간이에요.", "점심! 잠시 쉴게요."
+    if elapsed < 9.7:
+        return 0.375 + (elapsed - 5.7) * 0.15625, "run", "한 바퀴 미리보기", (
+            "아자! 다시 달려볼까요?" if elapsed < 7.2 else ""
+        )
+    return 1, "finish", "퇴근! 오늘도 수고했어요.", "퇴근! 오늘도 수고했어요."
 
 
 def perimeter(progress, width, height):
@@ -131,6 +223,16 @@ def draw_runner(painter, phase=0, direction=1, pose="run", color="black"):
         paths = (
             ((12, 11), (10, 16)), ((10, 16), (15, 16), (17, 20)),
             ((11, 13), (13, 15), (16, 15)), ((10, 16), (8, 19), (12, 20)),
+        )
+    elif pose == "warmup":
+        stretch = math.sin(phase)
+        head = QPointF(12 + stretch * 2, 6)
+        shoulder = (12 + stretch * 2, 10)
+        paths = (
+            (shoulder, (12, 15)), ((12, 15), (8, 18), (7, 21)),
+            ((12, 15), (16, 18), (17, 21)),
+            (shoulder, (8, 8 - stretch * 3), (5, 7 - stretch * 4)),
+            (shoulder, (16, 8 + stretch * 3), (19, 7 + stretch * 4)),
         )
     elif pose == "drag":
         kick = math.sin(phase) * 3
@@ -204,9 +306,11 @@ class CountdownBubble(QWidget):
         self.tail_x = 0
 
     def place(self, message, area, runner):
+        metrics = self.fontMetrics()
+        message = metrics.elidedText(message, Qt.TextElideMode.ElideRight,
+                                     max(1, area.width() - 2 * self.PADDING_X))
         if self.message != message:
             self.message = message
-            metrics = self.fontMetrics()
             self.setFixedSize(metrics.horizontalAdvance(message) + 2 * self.PADDING_X,
                               metrics.height() + 2 * self.PADDING_Y + self.TAIL_HEIGHT)
         width, height = self.width(), self.height()
@@ -259,10 +363,12 @@ class Runner(QWidget):
         self.rejoin = None
         self.route_target = QPoint()
         self.popup_until = 0
+        self.automatic_text = ""
         self.remaining_text = ""
         self.screen_area = None
 
-    def display(self, screen, progress, pose, ticks, sprite_size=RUNNER_SIZE, remaining_text="", sprite_color="black"):
+    def display(self, screen, progress, pose, ticks, sprite_size=RUNNER_SIZE, remaining_text="",
+                sprite_color="black", automatic_text=""):
         overlay = sprite_size + 12
         if self.sprite_size != sprite_size:
             self.sprite_size = sprite_size
@@ -288,7 +394,7 @@ class Runner(QWidget):
             self.move(position)
         elif self.dragging:
             pose = "drag"
-        self.phase = ticks * (19 if pose == "drag" else 12 if pose == "run" else 8)
+        self.phase = ticks * {"drag": 19, "run": 12, "warmup": 4}.get(pose, 8)
         self.pose = pose
         self.sprite_color = sprite_color
         self.remaining_text = remaining_text
@@ -296,16 +402,22 @@ class Runner(QWidget):
         if not self.isVisible():
             self.show()
         self.update()
+        if automatic_text and automatic_text != self.automatic_text:
+            self.popup_until = 0
+        self.automatic_text = automatic_text
         if ticks < self.popup_until and self.press_origin is None:
             self.show_popup()
+        elif automatic_text and self.press_origin is None:
+            self.show_popup(automatic_text)
         else:
             self.popup.hide()
 
-    def show_popup(self):
+    def show_popup(self, text=None):
         area = self.screen_area
-        if area is None or not self.remaining_text:
+        text = self.remaining_text if text is None else text
+        if area is None or not text:
             return
-        self.popup.place(self.remaining_text, area, self.geometry())
+        self.popup.place(text, area, self.geometry())
         if not self.popup.isVisible():
             self.popup.show()
 
@@ -350,6 +462,7 @@ class Runner(QWidget):
         self.dragging = False
         self.rejoin = None
         self.popup_until = 0
+        self.automatic_text = ""
         super().hideEvent(event)
 
     def paintEvent(self, event):
@@ -453,6 +566,22 @@ class SettingsDialog(QDialog):
             field.addWidget(editor)
             hours.addLayout(field, 1)
         work_layout.addLayout(hours)
+        self.overtime_date = schedule.overtime_date(datetime.now(), controller.overtime)
+        overtime = controller.overtime
+        has_overtime = overtime is not None and overtime.shift_date == self.overtime_date
+        overtime_row = QHBoxLayout()
+        self.overtime_enabled = QCheckBox(f"잔업 추가 ({self.overtime_date:%m/%d})")
+        self.overtime_enabled.setChecked(has_overtime)
+        self.overtime_end = time_field(overtime.end if has_overtime else (schedule.end + 120) % 1440)
+        self.overtime_end.setEnabled(has_overtime)
+        self.overtime_enabled.toggled.connect(self.overtime_end.setEnabled)
+        overtime_label = self.label("잔업 종료", "field")
+        overtime_label.setBuddy(self.overtime_end)
+        overtime_row.addWidget(self.overtime_enabled)
+        overtime_row.addStretch()
+        overtime_row.addWidget(overtime_label)
+        overtime_row.addWidget(self.overtime_end)
+        work_layout.addLayout(overtime_row)
         self.screens = QComboBox()
         self.screens.addItem("주 모니터 따라가기", "")
         for index, screen in enumerate(QApplication.screens(), 1):
@@ -577,8 +706,13 @@ class SettingsDialog(QDialog):
         schedule = Schedule(minutes(self.start), minutes(self.end), items)
         try:
             schedule.offsets()
+            overtime = None
+            if self.overtime_enabled.isChecked():
+                end = minutes(self.overtime_end)
+                schedule.overtime_minutes(end)
+                overtime = Overtime(self.overtime_date, end)
             self.controller.save(schedule, self.screens.currentData(), self.autostart.isChecked(),
-                                 self.sizes.currentData(), self.colors.currentData())
+                                 self.sizes.currentData(), self.colors.currentData(), overtime)
         except (ValueError, OSError) as exc:
             self.error.setText(str(exc))
             self.error.show()
@@ -591,21 +725,20 @@ class Controller:
         self.application = application
         self.config = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "ClockOutRunner", "settings")
         self.schedule = Schedule()
+        self.overtime = None
         self.monitor = self.config.value("monitor", "", str)
         size = self.config.value("runner_size", "medium", str)
         self.runner_size = size if size in RUNNER_SIZES else "medium"
         color = self.config.value("runner_color", "black", str)
         self.runner_color = color if color in RUNNER_COLORS else "black"
         self.load_schedule()
+        self.load_overtime()
         self.runner = Runner()
         self.dialog = None
         self.preview_start = None
         self.preview_monitor = ""
         self.preview_size = self.runner_size
         self.preview_color = self.runner_color
-        self.shift_end = None
-        self.last_tick = None
-        self.finish_until = 0
 
         self.tray = QSystemTrayIcon(application.windowIcon(), application)
         self.menu = QMenu()
@@ -636,7 +769,17 @@ class Controller:
         except (TypeError, ValueError):
             pass
 
-    def save(self, schedule, monitor, autostart, runner_size, runner_color):
+    def load_overtime(self):
+        try:
+            day, end = json.loads(self.config.value("overtime", "[]", str))
+            if not isinstance(end, int) or not 0 <= end < 1440:
+                return
+            self.schedule.overtime_minutes(end)
+            self.overtime = Overtime(date.fromisoformat(day), end)
+        except (TypeError, ValueError):
+            self.overtime = None
+
+    def save(self, schedule, monitor, autostart, runner_size, runner_color, overtime=None):
         if autostart != startup_enabled():
             set_startup(autostart)
         self.config.setValue("schedule", json.dumps([
@@ -645,14 +788,17 @@ class Controller:
         self.config.setValue("monitor", monitor)
         self.config.setValue("runner_size", runner_size)
         self.config.setValue("runner_color", runner_color)
+        if overtime is None:
+            self.config.remove("overtime")
+        else:
+            self.config.setValue("overtime", json.dumps([overtime.shift_date.isoformat(), overtime.end]))
         self.config.sync()
         if self.config.status() != QSettings.Status.NoError:
             raise OSError("설정을 저장하지 못했습니다.")
         self.schedule, self.monitor = schedule, monitor
+        self.overtime = overtime
         self.runner_size = runner_size
         self.runner_color = runner_color
-        self.shift_end = None
-        self.finish_until = 0
         self.tick()
 
     def show_settings(self):
@@ -682,25 +828,11 @@ class Controller:
         self.preview_start = time.monotonic()
         self.tick()
 
-    def tick(self):
+    def tick(self, now=None):
         ticks = time.monotonic()
-        now = datetime.now()
-        state = self.schedule.progress_at(now)
-        if state is not None:
-            progress, resting, self.shift_end = state
-            label = f"{resting} 중 · {progress:.0%}" if resting else f"근무 진행률 {progress:.0%}"
-            pose = "rest" if resting else "run"
-            minutes_left = max(0, math.ceil((self.shift_end - now).total_seconds() / 60))
-            hours, minutes_left = divmod(minutes_left, 60)
-            remaining_text = f"퇴근까지 {hours}시간 {minutes_left}분 남았습니다"
-        else:
-            if self.shift_end is not None and self.last_tick is not None:
-                if 0 <= (now - self.shift_end).total_seconds() < 2 and ticks - self.last_tick < 2:
-                    self.finish_until = ticks + 2.2
-                self.shift_end = None
-            progress, pose, label = 1.0, "finish", "근무 시간 밖"
-            remaining_text = "퇴근 시간입니다"
-        self.last_tick = ticks
+        now = now or datetime.now()
+        state = self.schedule.state_at(now, self.overtime)
+        label = state.label if state else "근무 시간 밖"
         tooltip = f"{APP_NAME} · {label}"
         if self.tray.toolTip() != tooltip:
             self.tray.setToolTip(tooltip)
@@ -709,17 +841,16 @@ class Controller:
         if self.preview_start is not None:
             elapsed = ticks - self.preview_start
             screen = self.screen(self.preview_monitor)
-            if elapsed < 7.5 and screen is not None:
-                self.runner.display(screen, min(elapsed / 6, 1), "run" if elapsed < 6 else "finish",
-                                    ticks, RUNNER_SIZES[self.preview_size],
-                                    remaining_text if state is not None else "한 바퀴 미리보기",
-                                    self.preview_color)
+            if elapsed < 12 and screen is not None:
+                progress, pose, click_text, automatic_text = preview_pose(elapsed)
+                self.runner.display(screen, progress, pose, ticks, RUNNER_SIZES[self.preview_size],
+                                    click_text, self.preview_color, automatic_text)
                 return
             self.preview_start = None
         screen = self.screen(self.monitor)
-        if screen is not None and (state is not None or ticks < self.finish_until):
-            self.runner.display(screen, progress, pose, ticks, RUNNER_SIZES[self.runner_size],
-                                remaining_text, self.runner_color)
+        if screen is not None and state is not None:
+            self.runner.display(screen, state.progress, state.pose, ticks, RUNNER_SIZES[self.runner_size],
+                                state.click_text, self.runner_color, state.announcement_at(now))
         else:
             self.runner.hide()
 
