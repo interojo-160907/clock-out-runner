@@ -163,7 +163,12 @@ class Schedule:
                 return RunnerState(progress, "rest", f"{resting} 중", f"{resting} 시간이에요.",
                                    start + timedelta(minutes=begin), f"{resting}! 잠시 쉴게요.")
             resumed = max((finish for _, finish, _ in intervals if finish <= elapsed), default=0)
-            return RunnerState(progress, "run", f"근무 진행률 {progress:.0%}", countdown(end, now),
+            next_break = next(((begin, name) for begin, _, name in intervals if begin > elapsed), None)
+            click_text = countdown(end, now)
+            if next_break:
+                begin, name = next_break
+                click_text += "\n" + countdown(start + timedelta(minutes=begin), now, name)
+            return RunnerState(progress, "run", f"근무 진행률 {progress:.0%}", click_text,
                                start + timedelta(minutes=resumed),
                                "아자! 다시 달려볼까요?" if resumed else "출발! 오늘도 파이팅!")
         if now < end:
@@ -179,22 +184,22 @@ class Schedule:
         return None
 
 
-def countdown(end, now):
+def countdown(end, now, target="퇴근"):
     hours, minutes = divmod(max(0, math.ceil((end - now).total_seconds() / 60)), 60)
-    return f"퇴근까지 {hours}시간 {minutes}분 남았습니다"
+    return f"{target}까지 {hours}시간 {minutes}분 남았습니다"
 
 
 def preview_pose(elapsed):
     if elapsed < 1.5:
         return 0, "warmup", "준비운동 중!", "준비운동 중!"
     if elapsed < 4:
-        return (elapsed - 1.5) * 0.15, "run", "한 바퀴 미리보기", (
+        return (elapsed - 1.5) * 0.15, "run", "퇴근까지 8시간 0분 남았습니다\n점심까지 2시간 0분 남았습니다", (
             "출발! 오늘도 파이팅!" if elapsed < 3 else ""
         )
     if elapsed < 5.7:
         return 0.375, "rest", "점심 시간이에요.", "점심! 잠시 쉴게요."
     if elapsed < 9.7:
-        return 0.375 + (elapsed - 5.7) * 0.15625, "run", "한 바퀴 미리보기", (
+        return 0.375 + (elapsed - 5.7) * 0.15625, "run", "퇴근까지 5시간 0분 남았습니다", (
             "아자! 다시 달려볼까요?" if elapsed < 7.2 else ""
         )
     return 1, "finish", "퇴근! 오늘도 수고했어요.", "퇴근! 오늘도 수고했어요."
@@ -290,6 +295,7 @@ def app_icon(color="black"):
 class CountdownBubble(QWidget):
     BACKGROUND = QColor("#152238")
     FOREGROUND = QColor("#ffffff")
+    SECONDARY = QColor("#bfdcff")
     TAIL_HEIGHT = 8
     PADDING_X = 14
     PADDING_Y = 9
@@ -302,17 +308,20 @@ class CountdownBubble(QWidget):
         font.setWeight(QFont.Weight.DemiBold)
         self.setFont(font)
         self.message = ""
+        self.lines = ()
         self.points_down = True
         self.tail_x = 0
 
     def place(self, message, area, runner):
         metrics = self.fontMetrics()
-        message = metrics.elidedText(message, Qt.TextElideMode.ElideRight,
-                                     max(1, area.width() - 2 * self.PADDING_X))
-        if self.message != message:
-            self.message = message
-            self.setFixedSize(metrics.horizontalAdvance(message) + 2 * self.PADDING_X,
-                              metrics.height() + 2 * self.PADDING_Y + self.TAIL_HEIGHT)
+        lines = tuple(metrics.elidedText(line, Qt.TextElideMode.ElideRight,
+                                         max(1, area.width() - 2 * self.PADDING_X))
+                      for line in message.splitlines())
+        if self.lines != lines:
+            self.lines = lines
+            self.message = "\n".join(lines)
+            self.setFixedSize(max(map(metrics.horizontalAdvance, lines)) + 2 * self.PADDING_X,
+                              metrics.lineSpacing() * len(lines) + 2 * self.PADDING_Y + self.TAIL_HEIGHT)
         width, height = self.width(), self.height()
         center = runner.center().x()
         x = max(area.left(), min(center - width // 2, area.right() - width + 1))
@@ -341,8 +350,16 @@ class CountdownBubble(QWidget):
         painter.setPen(QPen(QColor("#b9cce2"), 1))
         painter.setBrush(self.BACKGROUND)
         painter.drawPath(shape.united(tail))
-        painter.setPen(self.FOREGROUND)
-        painter.drawText(body, Qt.AlignmentFlag.AlignCenter, self.message)
+        line_height = self.fontMetrics().lineSpacing()
+        text_top = body.center().y() - line_height * len(self.lines) / 2
+        alignment = Qt.AlignmentFlag.AlignVCenter | (
+            Qt.AlignmentFlag.AlignLeft if len(self.lines) > 1 else Qt.AlignmentFlag.AlignHCenter
+        )
+        for index, line in enumerate(self.lines):
+            painter.setPen(self.FOREGROUND if index == 0 else self.SECONDARY)
+            line_rect = QRectF(self.PADDING_X, text_top + index * line_height,
+                               self.width() - 2 * self.PADDING_X, line_height)
+            painter.drawText(line_rect, alignment, line)
         painter.end()
 
 
