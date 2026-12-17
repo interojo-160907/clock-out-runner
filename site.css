@@ -128,7 +128,9 @@ nav a:hover { color: var(--accent); }
 .install { display: grid; grid-template-columns: .75fr 1fr; align-items: center; gap: clamp(24px, 5vw, 67px); padding-block: clamp(32px, 5vw, 58px); }
 .install h2 { font-size: clamp(1.95rem, 3.5vw, 3.2rem); word-break: keep-all; }
 .install-actions { display: grid; gap: 10px; min-width: 0; }
-.install-actions > .primary { min-height: 55px; font-size: 1.07rem; }
+.download-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.download-actions > .primary { flex: 1 1 175px; min-height: 55px; font-size: 1.07rem; }
+.copy-download { flex: 1 1 auto; }
 .command { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; padding: 9px; border: 1px solid #a47e9f; border-radius: 10px; background: #2b1d38; }
 .command code { flex: 1 1 235px; min-width: 0; padding-inline: 3px; font-size: .77rem; overflow-wrap: anywhere; }
 .copy-command { min-height: 36px; padding: 5px 9px; color: var(--accent); font-size: .82rem; }

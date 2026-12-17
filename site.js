@@ -120,17 +120,32 @@ render();
 
 const command = document.querySelector('#install-command');
 const copyButton = document.querySelector('.copy-command');
+const copyDownload = document.querySelector('.copy-download');
+const download = document.querySelector('#windows-download');
 const copyStatus = document.querySelector('.copy-status');
-copyButton.addEventListener('click', async () => {
+
+async function copyToClipboard(text, confirmation, fallback) {
   try {
-    await navigator.clipboard.writeText(command.textContent);
-    copyStatus.textContent = '설치 명령을 복사했습니다.';
+    await navigator.clipboard.writeText(text);
+    copyStatus.textContent = confirmation;
   } catch {
+    fallback();
+  }
+}
+
+copyButton.addEventListener('click', () => {
+  copyToClipboard(command.textContent, '설치 명령을 복사했습니다.', () => {
     const selection = window.getSelection();
     const range = document.createRange();
     range.selectNodeContents(command);
     selection.removeAllRanges();
     selection.addRange(range);
     copyStatus.textContent = '선택한 설치 명령을 복사해 주세요.';
-  }
+  });
+});
+
+copyDownload.addEventListener('click', () => {
+  copyToClipboard(download.href, '다운로드 링크를 복사했습니다.', () => {
+    copyStatus.textContent = '실행 파일 받기 버튼을 우클릭하거나 길게 눌러 링크 주소를 복사해 주세요.';
+  });
 });

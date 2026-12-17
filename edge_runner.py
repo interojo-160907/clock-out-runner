@@ -20,12 +20,13 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "퇴근 러너"
-APP_VERSION = (1, 1, 3)
+APP_VERSION = (1, 1, 4)
 VERSION_TEXT = ".".join(map(str, APP_VERSION))
 RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
 RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{RELEASE_REPOSITORY}/releases/latest"
 RELEASE_EXE = "ClockOutRunner.exe"
+DOWNLOAD_URL = f"{RELEASES_URL}/latest/download/{RELEASE_EXE}"
 STARTUP_NAME = "ClockOutRunner"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUNNER_SIZE = 24
@@ -836,6 +837,7 @@ class Controller:
         self.menu.addAction("설정", self.show_settings)
         self.menu.addAction("한 바퀴 미리보기", lambda: self.preview(self.monitor))
         self.update_action = self.menu.addAction("업데이트 확인", self.check_for_updates)
+        self.menu.addAction("다운로드 링크 복사", self.copy_download_link)
         self.menu.addSeparator()
         self.menu.addAction("종료", application.quit)
         self.tray.setContextMenu(self.menu)
@@ -846,6 +848,13 @@ class Controller:
         self.timer.timeout.connect(self.tick)
         self.timer.start()
         self.tick()
+
+    def copy_download_link(self):
+        self.application.clipboard().setText(DOWNLOAD_URL)
+        if QSystemTrayIcon.supportsMessages():
+            self.tray.showMessage(APP_NAME, "Windows 다운로드 링크를 복사했습니다.", self.application.windowIcon())
+        else:
+            QMessageBox.information(self.dialog, APP_NAME, "Windows 다운로드 링크를 복사했습니다.")
 
     def check_for_updates(self):
         self.update_action.setEnabled(False)

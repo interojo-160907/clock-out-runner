@@ -77,9 +77,12 @@
           <p>Windows 64비트용 실행 파일을 받아 더블클릭하세요. 나중에는 작업표시줄의 트레이 아이콘에서 설정을 다시 열 수 있어요.</p>
         </div>
         <div class="install-actions">
-          <a class="button primary" href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe">
-            <span class="download-mark" aria-hidden="true"></span>실행 파일 받기
-          </a>
+          <div class="download-actions">
+            <a class="button primary" id="windows-download" href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe">
+              <span class="download-mark" aria-hidden="true"></span>실행 파일 받기
+            </a>
+            <button class="button outlined copy-download" type="button">다운로드 링크 복사</button>
+          </div>
           <div class="command">
             <code id="install-command">irm https://interojo-160907.github.io/clock-out-runner/install.ps1 | iex</code>
             <button class="button outlined copy-command" type="button">명령 복사</button>
