@@ -10,18 +10,18 @@ import winreg
 from dataclasses import dataclass
 from datetime import date, datetime, time as clock_time, timedelta
 
-from PySide6.QtCore import QDate, QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFrame,
-    QHeaderView, QHBoxLayout, QLabel, QLineEdit, QListWidget, QMenu, QMessageBox, QPushButton,
+    QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
+    QHeaderView, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QRadioButton,
     QSystemTrayIcon, QTableWidget, QVBoxLayout, QWidget,
 )
 
 
 APP_NAME = "퇴근 러너"
-APP_VERSION = (1, 1, 7)
+APP_VERSION = (1, 1, 8)
 VERSION_TEXT = ".".join(map(str, APP_VERSION))
 RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
 RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
@@ -44,7 +44,7 @@ RUNNER_COLORS = {
 OVERLAY_FLAGS = (Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                  | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus)
 SETTINGS_STYLE = """
-QDialog#runnerSettings, QDialog#scheduleRules { background: #f1f5fa; color: #182941; }
+QDialog#runnerSettings, QDialog#weeklySchedule { background: #f1f5fa; color: #182941; }
 QFrame#hero {
     border: 1px solid #cfe1f6; border-radius: 17px;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #e0efff, stop:1 #f4f8ff);
@@ -62,12 +62,12 @@ QPushButton:hover { background: #e5effb; border-color: #a7c0de; }
 QPushButton:focus { border-color: #3566ad; }
 QPushButton#save { background: #24539a; color: #ffffff; border-color: #24539a; font-weight: 700; min-width: 66px; }
 QPushButton#save:hover, QPushButton#save:focus { background: #183f7d; border-color: #587fbd; }
-QLineEdit, QComboBox, QDateEdit {
+QLineEdit, QComboBox {
     color: #192b49; background: #f7fafd; border: 1px solid #d4e0ee;
     border-radius: 7px; padding: 5px 8px; min-height: 18px;
 }
-QLineEdit:focus, QComboBox:focus, QDateEdit:focus { border-color: #4976b7; }
-QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled {
+QLineEdit:focus, QComboBox:focus { border-color: #4976b7; }
+QLineEdit:disabled, QComboBox:disabled {
     color: #596980; background: #edf2f8;
 }
 QTableWidget { color: #192b49; background: #ffffff; border: 0; }
@@ -75,7 +75,7 @@ QTableWidget::item:selected { background: #dceafe; color: #192b49; }
 QHeaderView::section {
     background: #f0f5fb; color: #415978; border: 0; padding: 5px;
 }
-QCheckBox { color: #354b68; spacing: 8px; }
+QCheckBox, QRadioButton { color: #354b68; spacing: 8px; }
 """
 
 
@@ -233,14 +233,6 @@ class Schedule:
         return None
 
 
-def period_key(scope, day):
-    if scope == "week":
-        day -= timedelta(days=day.weekday())
-    elif scope == "month":
-        day = day.replace(day=1)
-    return day.isoformat() if scope != "weekday" else ""
-
-
 def schedule_data(schedule):
     return None if schedule is None else [
         schedule.start, schedule.end, [[item.name, item.start, item.end] for item in schedule.breaks],
@@ -262,13 +254,7 @@ class ScheduleBook:
     rules: dict
 
     def for_date(self, day):
-        weekday = day.weekday()
-        for scope, applicable in (("date", -1), ("week", weekday), ("week", -1),
-                                  ("month", weekday), ("month", -1), ("weekday", weekday)):
-            key = (scope, period_key(scope, day), applicable)
-            if key in self.rules:
-                return self.rules[key]
-        return self.default
+        return self.rules.get(day.weekday(), self.default)
 
     def state_at(self, now, overtime=None):
         today = now.date()
@@ -297,21 +283,11 @@ class ScheduleBook:
         return now.date()
 
     def validate(self, overtime):
-        repeated = ScheduleBook(self.default, {key: value for key, value in self.rules.items() if key[0] == "weekday"})
-        days = set()
-        for scope, value, _ in self.rules:
-            if scope != "weekday":
-                first = date.fromisoformat(value)
-                length = {"date": 1, "week": 7, "month": 31}[scope]
-                days.update(first + timedelta(days=offset) for offset in range(-1, length))
-        if overtime:
-            days.add(overtime.shift_date)
         for offset in range(7):
-            if repeated.overlap_on(date(2000, 1, 3) + timedelta(days=offset), None):
-                raise ValueError("매주 반복 일정에서 다음 요일의 출근 시간과 근무가 겹칩니다.")
-        for day in sorted(days):
-            if self.overlap_on(day, overtime):
-                raise ValueError(f"{day:%Y-%m-%d}의 근무 종료가 다음날 출근 시간과 겹칩니다.")
+            if self.overlap_on(date(2000, 1, 3) + timedelta(days=offset), None):
+                raise ValueError(f"{WEEKDAYS[offset]} 근무가 다음날 출근 시간과 겹칩니다.")
+        if overtime and self.overlap_on(overtime.shift_date, overtime):
+            raise ValueError("잔업 종료가 다음날 출근 시간과 겹칩니다.")
 
     def overlap_on(self, day, overtime):
         current = self.for_date(day)
@@ -947,14 +923,17 @@ class BreakTable(QTableWidget):
             self.add_break(item)
 
     def schedule(self, start, end):
+        schedule = Schedule(start.minutes(), end.minutes(), self.items())
+        schedule.offsets()
+        return schedule
+
+    def items(self):
         items = tuple(
             Break(self.cellWidget(row, 0).text().strip() or "휴식",
                   self.cellWidget(row, 1).minutes(), self.cellWidget(row, 2).minutes())
             for row in range(self.rowCount())
         )
-        schedule = Schedule(start.minutes(), end.minutes(), items)
-        schedule.offsets()
-        return schedule
+        return items
 
     def buttons(self):
         row = QHBoxLayout()
@@ -971,185 +950,132 @@ class BreakTable(QTableWidget):
 WEEKDAYS = ("월요일", "화요일", "수요일", "목요일", "금요일", "토요일", "일요일")
 
 
-class ScheduleRulesDialog(QDialog):
+class WeeklyScheduleDialog(QDialog):
     def __init__(self, parent, default, rules):
         super().__init__(parent)
-        self.setObjectName("scheduleRules")
-        self.setWindowTitle("요일·주·월별 일정")
-        self.resize(755, 475)
+        self.setObjectName("weeklySchedule")
+        self.setWindowTitle("주별 근무 일정")
+        self.resize(660, 415)
         self.default = default
         self.rules = dict(rules)
-        self.keys = []
-        self.selected = None
+        self.rows = []
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("특정 날짜 → 해당 주 → 해당 월 → 매주 요일 → 기본 일정 순으로 적용합니다."))
-        panels = QHBoxLayout()
-        layout.addLayout(panels, 1)
+        layout.addWidget(QLabel("월~일에 일별 설정이 표시됩니다. 다른 요일만 수정하세요."))
+        self.table = QTableWidget(7, 5)
+        self.table.setAccessibleName("월요일부터 일요일까지의 근무 일정")
+        self.table.setHorizontalHeaderLabels(["요일", "출근", "퇴근", "휴식 시간", "휴무"])
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        for column, width in ((0, 90), (4, 65)):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.Fixed)
+            self.table.setColumnWidth(column, width)
+        self.table.setShowGrid(False)
+        layout.addWidget(self.table, 1)
+        for index, name in enumerate(WEEKDAYS):
+            schedule = self.rules.get(index, self.default)
+            off = QCheckBox()
+            off.setAccessibleName(f"{name} 휴무")
+            off.setChecked(schedule is None)
+            schedule = schedule or self.default
+            start = TimeField(f"{name} 출근", schedule.start)
+            end = TimeField(f"{name} 퇴근", schedule.end)
+            rest = QPushButton()
+            rest.setAutoDefault(False)
+            rest.clicked.connect(lambda checked=False, day=index: self.open_breaks(day))
+            off.toggled.connect(start.setDisabled)
+            off.toggled.connect(end.setDisabled)
+            off.toggled.connect(rest.setDisabled)
+            for field in (start, end, rest):
+                field.setDisabled(off.isChecked())
+            label = QLabel(name)
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            off_cell = QWidget()
+            off_layout = QHBoxLayout(off_cell)
+            off_layout.setContentsMargins(0, 0, 0, 0)
+            off_layout.addWidget(off, alignment=Qt.AlignmentFlag.AlignCenter)
+            for column, widget in enumerate((label, start, end, rest, off_cell)):
+                self.table.setCellWidget(index, column, widget)
+            self.rows.append((start, end, rest, off))
+        self.breaks = [(self.rules.get(index, default) or default).breaks for index in range(7)]
+        for index in range(7):
+            self.refresh_breaks(index)
 
-        left = QVBoxLayout()
-        panels.addLayout(left, 2)
-        self.saved = QListWidget()
-        self.saved.setAccessibleName("저장된 일정")
-        left.addWidget(self.saved, 1)
-        actions = QHBoxLayout()
-        add = QPushButton("새 일정")
-        add.clicked.connect(self.new_rule)
-        remove = QPushButton("삭제")
-        remove.clicked.connect(self.remove_rule)
-        actions.addWidget(add)
-        actions.addWidget(remove)
-        left.addLayout(actions)
-
-        right = QVBoxLayout()
-        panels.addLayout(right, 3)
-        period = QHBoxLayout()
-        self.scope = QComboBox()
-        for name, key in (("매주 요일", "weekday"), ("해당 주", "week"),
-                          ("해당 월", "month"), ("특정 날짜", "date")):
-            self.scope.addItem(name, key)
-        self.scope.setAccessibleName("일정 적용 범위")
-        self.date = QDateEdit(QDate.currentDate())
-        self.date.setCalendarPopup(True)
-        self.date.setDisplayFormat("yyyy-MM-dd")
-        self.date.setAccessibleName("기준 날짜")
-        self.weekday = QComboBox()
-        self.weekday.setAccessibleName("적용 요일")
-        period.addWidget(self.scope)
-        period.addWidget(self.date)
-        period.addWidget(self.weekday)
-        right.addLayout(period)
-        self.scope.currentIndexChanged.connect(self.update_period_controls)
-        self.off = QCheckBox("휴무")
-        right.addWidget(self.off)
-        self.fields = QWidget()
-        fields = QVBoxLayout(self.fields)
-        fields.setContentsMargins(0, 0, 0, 0)
-        hours = QHBoxLayout()
-        self.start = TimeField("출근", default.start)
-        self.end = TimeField("퇴근", default.end)
-        for title, field in (("출근", self.start), ("퇴근", self.end)):
-            hours.addWidget(QLabel(title))
-            hours.addWidget(field)
-        fields.addLayout(hours)
-        self.breaks = BreakTable()
-        fields.addWidget(self.breaks)
-        fields.addLayout(self.breaks.buttons())
-        right.addWidget(self.fields, 1)
-        self.off.toggled.connect(self.fields.setDisabled)
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.setStyleSheet("color: #9b202a")
-        right.addWidget(self.error)
-        apply = QPushButton("이 일정 적용")
-        apply.clicked.connect(self.apply_rule)
-        apply.setDefault(True)
-        right.addWidget(apply)
-        right.addWidget(QLabel("편집을 마치면 완료를 누르고 설정을 저장하세요."))
-
+        self.error.hide()
+        layout.addWidget(self.error)
         buttons = QDialogButtonBox()
-        close = buttons.addButton("완료", QDialogButtonBox.ButtonRole.AcceptRole)
+        apply = buttons.addButton("적용", QDialogButtonBox.ButtonRole.AcceptRole)
+        apply.setDefault(True)
         buttons.addButton("취소", QDialogButtonBox.ButtonRole.RejectRole)
-        close.setAutoDefault(False)
-        buttons.accepted.connect(self.finish_editing)
+        buttons.accepted.connect(self.apply_schedule)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
-        self.saved.currentRowChanged.connect(self.load_rule)
-        self.refresh_list()
-        self.new_rule()
 
-    def update_period_controls(self):
-        scope = self.scope.currentData()
-        self.date.setVisible(scope != "weekday")
-        self.date.setDisplayFormat("yyyy-MM" if scope == "month" else "yyyy-MM-dd")
-        self.date.setToolTip("선택한 날짜가 속한 월요일부터 일요일까지 적용합니다." if scope == "week" else "")
-        self.weekday.setVisible(scope != "date")
-        self.weekday.clear()
-        if scope in ("week", "month"):
-            self.weekday.addItem("모든 요일", -1)
-        for index, name in enumerate(WEEKDAYS):
-            self.weekday.addItem(name, index)
-        if scope == "weekday":
-            self.weekday.setCurrentIndex(QDate.currentDate().dayOfWeek() - 1)
+    def refresh_breaks(self, index):
+        items = self.breaks[index]
+        title = "휴식 없음" if not items else items[0].name if len(items) == 1 else f"휴식 {len(items)}개"
+        button = self.rows[index][2]
+        button.setText(title[:15] + "…" if len(title) > 15 else title)
+        button.setAccessibleName(f"{WEEKDAYS[index]} 휴식 수정")
 
-    def refresh_list(self):
-        self.saved.blockSignals(True)
-        self.saved.clear()
-        self.keys = sorted(self.rules)
-        for scope, value, weekday in self.keys:
-            day = WEEKDAYS[weekday] if weekday >= 0 else ""
-            scope_label = {"weekday": "매주", "week": "주", "month": "월", "date": "날짜"}[scope]
-            entry = self.rules[(scope, value, weekday)]
-            date_text = value[:7] if scope == "month" else value
-            timing = (f"{entry.start // 60:02}:{entry.start % 60:02}–{entry.end // 60:02}:{entry.end % 60:02}"
-                      if entry is not None else "휴무")
-            self.saved.addItem(" · ".join(part for part in (scope_label, date_text, day, timing) if part))
-        self.saved.blockSignals(False)
+    def open_breaks(self, index):
+        dialog = QDialog(self)
+        dialog.setObjectName("weeklySchedule")
+        dialog.setWindowTitle(f"{WEEKDAYS[index]} 휴식 시간")
+        dialog.resize(435, 260)
+        layout = QVBoxLayout(dialog)
+        table = BreakTable()
+        table.set_breaks(self.breaks[index])
+        layout.addWidget(table, 1)
+        layout.addLayout(table.buttons())
+        message = QLabel()
+        message.setWordWrap(True)
+        message.setStyleSheet("color: #9b202a")
+        layout.addWidget(message)
+        buttons = QDialogButtonBox()
+        apply = buttons.addButton("적용", QDialogButtonBox.ButtonRole.AcceptRole)
+        apply.setDefault(True)
+        buttons.addButton("취소", QDialogButtonBox.ButtonRole.RejectRole)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
 
-    def display_schedule(self, schedule):
-        self.off.setChecked(schedule is None)
-        schedule = schedule or self.default
-        self.start.set_minutes(schedule.start)
-        self.end.set_minutes(schedule.end)
-        self.breaks.set_breaks(schedule.breaks)
-        self.error.clear()
-        self.initial_form = self.form_values()
+        def save_breaks():
+            try:
+                self.breaks[index] = table.items()
+            except ValueError as exc:
+                message.setText(str(exc))
+                return
+            dialog.accept()
 
-    def form_values(self):
-        scope = self.scope.currentData()
-        key = (scope, period_key(scope, self.date.date().toPython()),
-               -1 if scope == "date" else self.weekday.currentData())
-        if self.off.isChecked():
-            return key, None
-        items = tuple(tuple(self.breaks.cellWidget(row, column).text() for column in range(3))
-                      for row in range(self.breaks.rowCount()))
-        return key, (self.start.text(), self.end.text(), items)
+        buttons.accepted.connect(save_breaks)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.refresh_breaks(index)
+        dialog.deleteLater()
 
-    def new_rule(self):
-        self.selected = None
-        self.saved.setCurrentRow(-1)
-        self.scope.setCurrentIndex(0)
-        self.update_period_controls()
-        self.weekday.setCurrentIndex(QDate.currentDate().dayOfWeek() - 1)
-        self.date.setDate(QDate.currentDate())
-        self.display_schedule(self.default)
-
-    def load_rule(self, row):
-        if row < 0:
-            return
-        self.selected = self.keys[row]
-        scope, value, weekday = self.selected
-        self.scope.setCurrentIndex(self.scope.findData(scope))
-        self.update_period_controls()
-        if value:
-            self.date.setDate(QDate.fromString(value, Qt.DateFormat.ISODate))
-        if scope != "date":
-            self.weekday.setCurrentIndex(self.weekday.findData(weekday))
-        self.display_schedule(self.rules[self.selected])
-
-    def apply_rule(self):
-        key, _ = self.form_values()
+    def apply_schedule(self):
+        changes = {}
+        for index, (start, end, _, off) in enumerate(self.rows):
+            try:
+                schedule = None if off.isChecked() else Schedule(start.minutes(), end.minutes(), self.breaks[index])
+                if schedule is not None:
+                    schedule.offsets()
+            except ValueError as exc:
+                self.error.setText(f"{WEEKDAYS[index]} · {exc}")
+                self.error.show()
+                return
+            if schedule != self.default:
+                changes[index] = schedule
         try:
-            schedule = None if self.off.isChecked() else self.breaks.schedule(self.start, self.end)
+            ScheduleBook(self.default, changes).validate(None)
         except ValueError as exc:
             self.error.setText(str(exc))
-            return False
-        if self.selected != key:
-            self.rules.pop(self.selected, None)
-        self.rules[key] = schedule
-        self.refresh_list()
-        self.saved.setCurrentRow(self.keys.index(key))
-        self.error.setText("목록에 적용했습니다.")
-        return True
-
-    def finish_editing(self):
-        if self.form_values() == self.initial_form or self.apply_rule():
-            self.accept()
-
-    def remove_rule(self):
-        if self.selected is not None:
-            self.rules.pop(self.selected, None)
-            self.refresh_list()
-            self.new_rule()
+            self.error.show()
+            return
+        self.rules = changes
+        self.accept()
 
 
 class SettingsDialog(QDialog):
@@ -1190,6 +1116,21 @@ class SettingsDialog(QDialog):
         layout.addWidget(hero)
 
         work_card, work_layout = self.card("기본 근무 일정")
+        modes = QHBoxLayout()
+        self.daily_mode = QRadioButton("일별 적용")
+        self.weekly_mode = QRadioButton("주별 적용")
+        self.daily_mode.setChecked(not controller.weekly_apply)
+        self.weekly_mode.setChecked(controller.weekly_apply)
+        modes.addWidget(self.daily_mode)
+        modes.addWidget(self.weekly_mode)
+        modes.addStretch()
+        self.manage_rules = QPushButton("월~일 편집")
+        self.manage_rules.setEnabled(controller.weekly_apply)
+        self.manage_rules.clicked.connect(self.open_weekly)
+        self.weekly_mode.toggled.connect(self.weekly_selected)
+        modes.addWidget(self.manage_rules)
+        work_layout.addLayout(modes)
+
         self.start = TimeField("출근", schedule.start)
         self.end = TimeField("퇴근", schedule.end)
         hours = QHBoxLayout()
@@ -1203,8 +1144,9 @@ class SettingsDialog(QDialog):
             field.addWidget(editor)
             hours.addLayout(field, 1)
         work_layout.addLayout(hours)
-        self.overtime_date = ScheduleBook(schedule, self.rules).overtime_date(datetime.now(), controller.overtime)
-        overtime_schedule = ScheduleBook(schedule, self.rules).for_date(self.overtime_date) or schedule
+        book = self.schedule_book(schedule)
+        self.overtime_date = book.overtime_date(datetime.now(), controller.overtime)
+        overtime_schedule = book.for_date(self.overtime_date) or schedule
         overtime = controller.overtime
         has_overtime = overtime is not None and overtime.shift_date == self.overtime_date
         overtime_row = QHBoxLayout()
@@ -1273,10 +1215,6 @@ class SettingsDialog(QDialog):
         size_row.addWidget(color_label)
         size_row.addWidget(self.colors, 1)
         work_layout.addLayout(size_row)
-        self.manage_rules = QPushButton("요일·주·월별 일정")
-        self.manage_rules.clicked.connect(self.open_rules)
-        work_layout.addWidget(self.manage_rules)
-        self.refresh_rules_button()
         layout.addWidget(work_card)
 
         rest_card, rest_layout = self.card("기본 휴식 시간")
@@ -1328,25 +1266,31 @@ class SettingsDialog(QDialog):
     def add_break(self, item):
         self.breaks.add_break(item)
 
-    def refresh_rules_button(self):
-        clause = f" ({len(self.rules)}개)" if self.rules else ""
-        self.manage_rules.setText(f"요일·주·월별 일정{clause}")
+    def weekly_selected(self, checked):
+        self.manage_rules.setEnabled(checked)
+        if checked and not self.open_weekly():
+            self.daily_mode.setChecked(True)
 
-    def open_rules(self):
+    def open_weekly(self):
         try:
             schedule = self.breaks.schedule(self.start, self.end)
         except ValueError as exc:
             self.error.setText(str(exc))
             self.error.show()
-            return
-        dialog = ScheduleRulesDialog(self, schedule, self.rules)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
+            return False
+        dialog = WeeklyScheduleDialog(self, schedule, self.rules)
+        applied = dialog.exec() == QDialog.DialogCode.Accepted
+        if applied:
             self.rules = dialog.rules
-            self.refresh_rules_button()
+            self.error.hide()
         dialog.deleteLater()
+        return applied
+
+    def schedule_book(self, schedule):
+        return ScheduleBook(schedule, self.rules if self.weekly_mode.isChecked() else {})
 
     def overtime_schedule(self, schedule):
-        selected = ScheduleBook(schedule, self.rules).for_date(self.overtime_date)
+        selected = self.schedule_book(schedule).for_date(self.overtime_date)
         if selected is None:
             raise ValueError("해당 날짜가 휴무로 설정되어 있습니다.")
         return selected
@@ -1371,10 +1315,10 @@ class SettingsDialog(QDialog):
                 end = self.overtime_end.minutes()
                 self.overtime_schedule(schedule).overtime_minutes(end)
                 overtime = Overtime(self.overtime_date, end)
-            ScheduleBook(schedule, self.rules).validate(overtime)
+            self.schedule_book(schedule).validate(overtime)
             self.controller.save(schedule, self.screens.currentData(), self.autostart.isChecked(),
                                  self.sizes.currentData(), self.colors.currentData(), overtime,
-                                 self.finish_effect.isChecked(), self.rules)
+                                 self.finish_effect.isChecked(), self.rules, self.weekly_mode.isChecked())
         except (ValueError, OSError) as exc:
             self.error.setText(str(exc))
             self.error.show()
@@ -1388,6 +1332,7 @@ class Controller:
         self.config = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "ClockOutRunner", "settings")
         self.schedule = Schedule()
         self.schedule_rules = {}
+        self.weekly_apply = False
         self.overtime = None
         self.monitor = self.config.value("monitor", "", str)
         size = self.config.value("runner_size", "medium", str)
@@ -1492,25 +1437,29 @@ class Controller:
             pass
 
     def load_schedule_rules(self):
+        current_format = self.config.contains("weekly_schedules")
+        key = "weekly_schedules" if current_format else "schedule_rules"
+        rules = {}
         try:
-            records = json.loads(self.config.value("schedule_rules", "[]", str))
+            records = json.loads(self.config.value(key, "[]", str))
         except (TypeError, ValueError):
             return
         if not isinstance(records, list):
             return
         for record in records:
             try:
-                scope, key, weekday, data = record
-                if scope == "weekday" and 0 <= weekday <= 6:
-                    key = ""
-                elif scope in ("week", "month", "date") and -1 <= weekday <= 6:
-                    key = period_key(scope, date.fromisoformat(key))
-                    weekday = -1 if scope == "date" else weekday
+                if current_format:
+                    weekday, data = record
                 else:
-                    continue
-                self.schedule_rules[(scope, key, weekday)] = None if data is None else parse_schedule(data)
+                    scope, _, weekday, data = record
+                    if scope != "weekday":
+                        continue
+                if type(weekday) is int and 0 <= weekday < 7:
+                    rules[weekday] = None if data is None else parse_schedule(data)
             except (TypeError, ValueError):
                 continue
+        self.schedule_rules = rules
+        self.weekly_apply = self.config.value("weekly_apply", bool(rules), bool)
 
     def load_overtime(self):
         try:
@@ -1518,7 +1467,7 @@ class Controller:
             if not isinstance(end, int) or not 0 <= end < 1440:
                 return
             shift_date = date.fromisoformat(day)
-            schedule = ScheduleBook(self.schedule, self.schedule_rules).for_date(shift_date)
+            schedule = self.schedule_book().for_date(shift_date)
             if schedule is not None:
                 schedule.overtime_minutes(end)
                 self.overtime = Overtime(shift_date, end)
@@ -1526,14 +1475,15 @@ class Controller:
             self.overtime = None
 
     def save(self, schedule, monitor, autostart, runner_size, runner_color, overtime=None,
-             finish_effect=False, schedule_rules=None):
+             finish_effect=False, schedule_rules=None, weekly_apply=False):
         if autostart != startup_enabled():
             set_startup(autostart)
         rules = self.schedule_rules if schedule_rules is None else schedule_rules
         self.config.setValue("schedule", json.dumps(schedule_data(schedule), ensure_ascii=False))
-        self.config.setValue("schedule_rules", json.dumps(
-            [[*key, schedule_data(value)] for key, value in sorted(rules.items())], ensure_ascii=False,
+        self.config.setValue("weekly_schedules", json.dumps(
+            [[key, schedule_data(value)] for key, value in sorted(rules.items())], ensure_ascii=False,
         ))
+        self.config.setValue("weekly_apply", weekly_apply)
         self.config.setValue("monitor", monitor)
         self.config.setValue("runner_size", runner_size)
         self.config.setValue("runner_color", runner_color)
@@ -1547,6 +1497,7 @@ class Controller:
             raise OSError("설정을 저장하지 못했습니다.")
         self.schedule, self.monitor = schedule, monitor
         self.schedule_rules = dict(rules)
+        self.weekly_apply = weekly_apply
         self.overtime = overtime
         self.runner_size = runner_size
         self.runner_color = runner_color
@@ -1582,10 +1533,13 @@ class Controller:
         self.preview_start = time.monotonic()
         self.tick()
 
+    def schedule_book(self):
+        return ScheduleBook(self.schedule, self.schedule_rules if self.weekly_apply else {})
+
     def tick(self, now=None):
         ticks = time.monotonic()
         now = now or datetime.now()
-        state = ScheduleBook(self.schedule, self.schedule_rules).state_at(now, self.overtime)
+        state = self.schedule_book().state_at(now, self.overtime)
         label = state.label if state else "근무 시간 밖"
         tooltip = f"{APP_NAME} · {label}"
         if self.tray.toolTip() != tooltip:
