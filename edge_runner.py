@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as clock_time, timedelta
 
 from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRadialGradient
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "퇴근 러너"
-APP_VERSION = (1, 1, 6)
+APP_VERSION = (1, 1, 7)
 VERSION_TEXT = ".".join(map(str, APP_VERSION))
 RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
 RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
@@ -387,9 +387,22 @@ class CountdownBubble(QWidget):
         painter.end()
 
 
+@dataclass(frozen=True)
+class GlassShard:
+    texture: QPixmap
+    bounds: QRectF
+    center: QPointF
+    drift: float
+    fall: float
+    tilt: float
+    delay: float
+
+
 class FinishEffect(QWidget):
-    DURATION = 1.55
-    CRACK_TIME = 0.43
+    CRACK_TIME = 0.52
+    SHATTER_END = 1.72
+    FADE_START = 1.86
+    DURATION = 2.54
 
     def __init__(self):
         super().__init__(None, OVERLAY_FLAGS | Qt.WindowType.WindowTransparentForInput)
@@ -399,30 +412,30 @@ class FinishEffect(QWidget):
         self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self.advance)
+        QApplication.instance().screenRemoved.connect(self.screen_removed)
+        self.target_screen = None
         self.started = 0
         self.elapsed = 0
+        self.frame = QPixmap()
         self.rays = []
         self.shards = []
+        self.impact = QPointF()
+        self.halo_radius = 0
+
+    def capture_frame(self, screen):
+        return screen.grabWindow(0)
 
     def play(self, screen):
-        rng = random.Random(17)
-        impact = QPointF(0.49, 0.43)
-        self.rays = []
-        for index in range(15):
-            angle = 2 * math.pi * index / 15 + rng.uniform(-0.12, 0.12)
-            direction = QPointF(math.cos(angle), math.sin(angle))
-            ray = [impact]
-            for radius in (0.075, 0.17, 0.32, rng.uniform(0.57, 0.82)):
-                wobble = QPointF(-direction.y(), direction.x()) * rng.uniform(-0.035, 0.035)
-                ray.append(impact + direction * radius + wobble)
-            self.rays.append(ray)
-        self.shards = []
-        for left, right in zip(self.rays, self.rays[1:] + self.rays[:1]):
-            for level in range(4):
-                polygon = QPolygonF([left[level], left[level + 1], right[level + 1], right[level]])
-                center = polygon.boundingRect().center()
-                self.shards.append((polygon, center, rng.uniform(-50, 50), rng.uniform(0.3, 0.9)))
-        self.setGeometry(screen.geometry())
+        self.stop()
+        frame = self.capture_frame(screen)
+        area = screen.geometry()
+        if frame.isNull() or area.isEmpty():
+            return
+        frame.setDevicePixelRatio(1)
+        self.frame = frame
+        self.target_screen = screen
+        self.setGeometry(area)
+        self.prepare_glass(area.width(), area.height())
         self.elapsed = 0
         self.started = time.monotonic()
         self.show()
@@ -430,51 +443,155 @@ class FinishEffect(QWidget):
         self.update()
         self.timer.start()
 
+    def prepare_glass(self, width, height):
+        rng = random.Random(187)
+        self.impact = QPointF(width * 0.56, height * 0.40)
+        self.halo_radius = min(width, height) * 0.12
+        corners = [QPointF(0, 0), QPointF(width, 0), QPointF(width, height), QPointF(0, height)]
+        for index, (start, end) in enumerate(zip(corners, corners[1:] + corners[:1])):
+            count = 7 if index % 2 == 0 else 5
+            for position in range(count):
+                step = (position + rng.uniform(-0.27, 0.27)) / count if position else 0
+                edge_point = start + (end - start) * step
+                ray = [self.impact]
+                for low, high in ((0.055, 0.14), (0.19, 0.32), (0.38, 0.54), (0.64, 0.80)):
+                    ray.append(self.impact + (edge_point - self.impact) * rng.uniform(low, high))
+                ray.append(edge_point)
+                self.rays.append(ray)
+        for left, right in zip(self.rays, self.rays[1:] + self.rays[:1]):
+            self.make_shard([self.impact, left[1], right[1]], rng, width, height)
+            for ring in range(1, 5):
+                a, b, c, d = left[ring], left[ring + 1], right[ring + 1], right[ring]
+                if ring <= 2 and rng.random() < 0.55:
+                    self.make_shard([a, b, d], rng, width, height)
+                    self.make_shard([b, c, d], rng, width, height)
+                else:
+                    self.make_shard([a, b, c, d], rng, width, height)
+        self.shards.sort(key=lambda shard: shard.delay, reverse=True)
+
+    def make_shard(self, points, rng, width, height):
+        polygon = QPolygonF(points)
+        bounds = polygon.boundingRect()
+        center = bounds.center()
+        scale_x, scale_y = self.frame.width() / width, self.frame.height() / height
+        source = QRectF(bounds.x() * scale_x, bounds.y() * scale_y,
+                        bounds.width() * scale_x, bounds.height() * scale_y)
+        pixel_width = max(1, math.ceil(source.width()))
+        pixel_height = max(1, math.ceil(source.height()))
+        texture = QPixmap(pixel_width, pixel_height)
+        texture.fill(Qt.GlobalColor.transparent)
+        mask = QPixmap(pixel_width, pixel_height)
+        mask.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(mask)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(pixel_width / bounds.width(), pixel_height / bounds.height())
+        painter.translate(-bounds.topLeft())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(Qt.GlobalColor.white)
+        painter.drawPolygon(polygon)
+        painter.end()
+
+        painter = QPainter(texture)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawPixmap(QRectF(texture.rect()), self.frame, source)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+        painter.drawPixmap(0, 0, mask)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(pixel_width / bounds.width(), pixel_height / bounds.height())
+        painter.translate(-bounds.topLeft())
+        painter.setPen(QPen(QColor(223, 244, 255, 126), 1.4))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPolygon(polygon)
+        painter.end()
+        distance = math.hypot((center.x() - self.impact.x()) / width,
+                              (center.y() - self.impact.y()) / height)
+        self.shards.append(GlassShard(
+            texture, bounds, center,
+            (center.x() - self.impact.x()) * rng.uniform(0.18, 0.72) + rng.uniform(-28, 28),
+            height * rng.uniform(1.55, 2.5),
+            rng.uniform(-70, 70),
+            min(0.27, distance * 0.28 + rng.uniform(0, 0.12)),
+        ))
+
+    def screen_removed(self, screen):
+        if self.target_screen == screen:
+            self.stop()
+
+    def stop(self):
+        self.timer.stop()
+        self.hide()
+        self.target_screen = None
+        self.frame = QPixmap()
+        self.rays.clear()
+        self.shards.clear()
+
     def advance(self):
         self.elapsed = time.monotonic() - self.started
-        if self.elapsed >= self.DURATION:
-            self.timer.stop()
-            self.hide()
+        if self.elapsed >= self.DURATION or self.target_screen.geometry() != self.geometry():
+            self.stop()
         else:
             self.update()
 
+    def paint_cracks(self, painter):
+        painter.drawPixmap(QRectF(self.rect()), self.frame, QRectF(self.frame.rect()))
+        fraction = min(1.0, self.elapsed / self.CRACK_TIME)
+        growth = min(5.0, 5 * (1 - (1 - fraction) ** 2.7))
+        cracks = QPainterPath()
+        for ray in self.rays:
+            cracks.moveTo(ray[0])
+            for index, point in enumerate(ray[1:]):
+                reveal = min(1.0, max(0.0, growth - index))
+                cracks.lineTo(ray[index] + (point - ray[index]) * reveal)
+        for level in range(1, 5):
+            if growth >= level:
+                for left, right in zip(self.rays, self.rays[1:] + self.rays[:1]):
+                    reveal = min(1.0, (growth - level) * 2)
+                    cracks.moveTo(left[level])
+                    cracks.lineTo(left[level] + (right[level] - left[level]) * reveal)
+        for color, width in ((QColor(11, 16, 25, 176), 2.25), (QColor(224, 245, 255, 220), 0.95)):
+            painter.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(cracks)
+
+        pulse = max(0.0, 1 - abs(fraction - 0.22) * 4)
+        if pulse:
+            halo = QRadialGradient(self.impact, self.halo_radius)
+            halo.setColorAt(0, QColor(229, 247, 255, round(115 * pulse)))
+            halo.setColorAt(0.28, QColor(191, 224, 255, round(36 * pulse)))
+            halo.setColorAt(1, Qt.GlobalColor.transparent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(halo)
+            painter.drawEllipse(self.impact, self.halo_radius, self.halo_radius)
+
+    def paint_shards(self, painter):
+        progress = (self.elapsed - self.CRACK_TIME) / (self.SHATTER_END - self.CRACK_TIME)
+        for shard in self.shards:
+            drift = max(0.0, (progress - shard.delay) / (1 - shard.delay))
+            if drift >= 1:
+                continue
+            painter.save()
+            painter.translate(shard.center.x() + shard.drift * drift,
+                              shard.center.y() + shard.fall * drift * drift - 12 * math.sin(math.pi * drift))
+            painter.rotate(shard.tilt * drift)
+            painter.scale(1 - 0.18 * drift, 1 - 0.43 * drift)
+            painter.translate(-shard.center)
+            painter.setOpacity(min(1.0, (1 - drift) * 5))
+            painter.drawPixmap(shard.bounds, shard.texture, QRectF(shard.texture.rect()))
+            painter.restore()
+
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.scale(self.width(), self.height())
+        painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         if self.elapsed < self.CRACK_TIME:
-            growth = min(4.0, self.elapsed * 14)
-            cracks = QPainterPath()
-            for ray in self.rays:
-                cracks.moveTo(ray[0])
-                for index, point in enumerate(ray[1:]):
-                    fraction = min(1.0, max(0.0, growth - index))
-                    cracks.lineTo(ray[index] + (point - ray[index]) * fraction)
-            for level in range(1, 4):
-                if growth >= level:
-                    for left, right in zip(self.rays, self.rays[1:] + self.rays[:1]):
-                        cracks.moveTo(left[level])
-                        cracks.lineTo(right[level])
-            for color, width in ((QColor(21, 39, 67, 180), 3), (QColor(229, 248, 255, 210), 1.2)):
-                pen = QPen(color, width)
-                pen.setCosmetic(True)
-                painter.setPen(pen)
-                painter.drawPath(cracks)
+            self.paint_cracks(painter)
+        elif self.elapsed < self.FADE_START:
+            painter.fillRect(self.rect(), Qt.GlobalColor.black)
+            if self.elapsed < self.SHATTER_END:
+                self.paint_shards(painter)
         else:
-            fall = (self.elapsed - self.CRACK_TIME) / (self.DURATION - self.CRACK_TIME)
-            pen = QPen(QColor(224, 248, 255, 180), 1.15)
-            pen.setCosmetic(True)
-            painter.setPen(pen)
-            painter.setBrush(QColor(153, 210, 240, 45))
-            painter.setOpacity(1 - fall)
-            for polygon, center, tilt, drop in self.shards:
-                painter.save()
-                painter.translate(center.x() + (center.x() - 0.49) * fall * 0.65,
-                                  center.y() + drop * fall * fall)
-                painter.rotate(tilt * fall)
-                painter.translate(-center)
-                painter.drawPolygon(polygon)
-                painter.restore()
+            fade = min(1.0, (self.elapsed - self.FADE_START) / (self.DURATION - self.FADE_START))
+            eased = fade * fade * (3 - 2 * fade)
+            painter.fillRect(self.rect(), QColor(0, 0, 0, round(255 * (1 - eased))))
         painter.end()
 
 
@@ -1109,6 +1226,8 @@ class Controller:
                         self.finish_effect.play(screen)
                 self.runner.display(screen, progress, pose, ticks, RUNNER_SIZES[self.preview_size],
                                     click_text, self.preview_color, automatic_text)
+                if self.finish_effect.isVisible():
+                    self.finish_effect.raise_()
                 return
             self.preview_start = None
         screen = self.screen(self.monitor)
@@ -1119,6 +1238,8 @@ class Controller:
                     self.finish_effect.play(screen)
             self.runner.display(screen, state.progress, state.pose, ticks, RUNNER_SIZES[self.runner_size],
                                 state.click_text, self.runner_color, state.announcement_at(now))
+            if self.finish_effect.isVisible():
+                self.finish_effect.raise_()
         else:
             self.runner.hide()
 
