@@ -38,17 +38,17 @@
 
 ## Windows 설치
 
-[실행 파일](https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe)을 내려받아 바로 실행하거나, PowerShell에서 아래 명령으로 설치하세요.
+[실행 파일](https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe)을 내려받고 더블클릭하세요. 퇴근 러너가 설치되거나 최신 버전으로 바뀐 뒤 자동으로 실행됩니다. PowerShell에서 아래 명령으로도 설치할 수 있습니다.
 
 ```powershell
 irm https://interojo-160907.github.io/clock-out-runner/install.ps1 | iex
 ```
 
-스크립트의 설치 위치는 `%LOCALAPPDATA%\ClockOutRunner`입니다. 설정은 나중에도 작업표시줄의 트레이 아이콘에서 다시 열 수 있습니다. 업데이트할 때는 트레이의 **종료**를 누른 다음 설치 명령을 다시 실행하세요.
+설치 위치는 `%LOCALAPPDATA%\ClockOutRunner`입니다. 설정은 나중에도 작업표시줄의 트레이 아이콘에서 다시 열 수 있습니다.
 
 ### 업데이트 확인
 
-v1.1.3부터 작업표시줄의 퇴근 러너 아이콘을 우클릭하고 **업데이트 확인**을 선택할 수 있습니다. 새 버전이 있으면 **새 실행 파일 받기**로 내려받으세요. 기존 러너를 종료한 뒤 실행 파일을 새 파일로 교체하면 설정을 이어서 사용할 수 있습니다.
+작업표시줄의 퇴근 러너 아이콘을 우클릭하고 **업데이트 확인**을 선택하세요. 새 버전이 있으면 **새 실행 파일 받기**로 내려받고 더블클릭하면 됩니다. 출퇴근 시간, 휴식 시간 등 저장해 둔 설정을 이어서 사용합니다.
 
 v1.1.4부터 트레이 메뉴와 [소개 페이지](https://interojo-160907.github.io/clock-out-runner/#install)의 **다운로드 링크 복사**로 최신 Windows 실행 파일 주소를 공유할 수 있습니다.
 

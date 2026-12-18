@@ -1,18 +1,25 @@
+import ctypes
+import filecmp
+import hashlib
 import json
 import math
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import winreg
+from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import date, datetime, time as clock_time, timedelta
+from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap, QPolygonF, QRadialGradient
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtNetwork import QLocalServer, QLocalSocket, QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
     QHeaderView, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QRadioButton,
@@ -21,7 +28,7 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "퇴근 러너"
-APP_VERSION = (1, 1, 8)
+APP_VERSION = (1, 1, 9)
 VERSION_TEXT = ".".join(map(str, APP_VERSION))
 RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
 RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
@@ -304,6 +311,152 @@ class ScheduleBook:
 def countdown(end, now, target="퇴근"):
     hours, minutes = divmod(max(0, math.ceil((end - now).total_seconds() / 60)), 60)
     return f"{target}까지 {hours}시간 {minutes}분 남았습니다"
+
+
+def configuration():
+    return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "ClockOutRunner", "settings")
+
+
+def installed_path():
+    return Path(os.environ["LOCALAPPDATA"]) / "ClockOutRunner" / RELEASE_EXE
+
+
+def runner_lock():
+    directory = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation))
+    directory.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(directory / "ClockOutRunner.lock"))
+    lock.setStaleLockTime(0)
+    return lock
+
+
+def control_name(target):
+    identity = hashlib.sha256(str(target.parent).casefold().encode("utf-8")).hexdigest()[:12]
+    return f"ClockOutRunner-{identity}"
+
+
+def request_running(target, command):
+    socket = QLocalSocket()
+    socket.connectToServer(control_name(target))
+    if not socket.waitForConnected(350):
+        return False
+    socket.write(command)
+    if socket.bytesToWrite():
+        socket.waitForBytesWritten(450)
+    socket.disconnectFromServer()
+    return True
+
+
+def listen_for_commands(app, controller, target):
+    server = QLocalServer(app)
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+
+    def accept_connection():
+        socket = server.nextPendingConnection()
+        socket.disconnected.connect(socket.deleteLater)
+
+        def handle_command():
+            command = bytes(socket.readAll())
+            if command == b"quit":
+                app.quit()
+            elif command == b"show":
+                controller.show_settings()
+
+        socket.readyRead.connect(handle_command)
+        if socket.bytesAvailable():
+            handle_command()
+
+    server.newConnection.connect(accept_connection)
+    server.listen(control_name(target))
+
+
+def stop_legacy_runner(pid):
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+    ]
+    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000 | 0x00100000 | 0x0001, False, pid)
+    if not handle:
+        return False
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        capacity = wintypes.DWORD(len(buffer))
+        if not kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(capacity)):
+            return False
+        path = Path(buffer.value)
+        if not re.fullmatch(r"ClockOutRunner(?: ?\([0-9]+\))?\.exe", path.name, re.IGNORECASE):
+            return False
+        with path.open("rb") as exe:
+            exe.seek(max(0, path.stat().st_size - 1048576))
+            tail = exe.read()
+        if b"edge_runner\0" not in tail or b"MEI\x0c\x0b\x0a\x0b\x0e" not in tail:
+            return False
+        return bool(kernel.TerminateProcess(handle, 0)) and kernel.WaitForSingleObject(handle, 4000) == 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def lock_for_update(target):
+    lock = runner_lock()
+    if lock.tryLock(0):
+        return lock
+    if request_running(target, b"quit") and lock.tryLock(2500):
+        return lock
+    owner = lock.getLockInfo()
+    if owner:
+        stop_legacy_runner(owner[0])
+    if lock.tryLock(1600):
+        return lock
+    raise OSError("실행 중인 퇴근 러너를 종료할 수 없습니다. 트레이에서 종료한 뒤 다시 열어 주세요.")
+
+
+def launch_installed(target, *arguments):
+    environment = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    subprocess.Popen([str(target), *arguments], cwd=target.parent, env=environment)
+
+
+def install_download(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    installer_lock = QLockFile(str(target.parent / "install.lock"))
+    if not installer_lock.tryLock(5000):
+        raise OSError("퇴근 러너 설치가 이미 진행 중입니다. 잠시 후 다시 열어 주세요.")
+    try:
+        published = configuration().value("installed_version", "", str)
+        version = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", published)
+        newer_installed = version is not None and tuple(map(int, version.groups())) > APP_VERSION
+        if target.is_file() and (newer_installed or filecmp.cmp(source, target, shallow=False)):
+            if not request_running(target, b"show"):
+                lock = lock_for_update(target)
+                lock.unlock()
+                launch_installed(target, "--after-install")
+            return
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix="runner-", suffix=".tmp", delete=False) as tmp:
+            staged = Path(tmp.name)
+        try:
+            shutil.copyfile(source, staged)
+            lock = lock_for_update(target)
+            try:
+                deadline = time.monotonic() + 6
+                while True:
+                    try:
+                        os.replace(staged, target)
+                        break
+                    except PermissionError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(0.15)
+            finally:
+                lock.unlock()
+            launch_installed(target, "--after-install")
+        finally:
+            staged.unlink(missing_ok=True)
+    finally:
+        installer_lock.unlock()
 
 
 def preview_pose(elapsed):
@@ -1329,7 +1482,7 @@ class SettingsDialog(QDialog):
 class Controller:
     def __init__(self, application):
         self.application = application
-        self.config = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "ClockOutRunner", "settings")
+        self.config = configuration()
         self.schedule = Schedule()
         self.schedule_rules = {}
         self.weekly_apply = False
@@ -1421,7 +1574,7 @@ class Controller:
         release = box.addButton("GitHub 릴리스 보기", QMessageBox.ButtonRole.ActionRole)
         download = None
         if download_url:
-            box.setInformativeText("업데이트하려면 트레이에서 퇴근 러너를 종료하고 기존 실행 파일을 새 파일로 교체하세요.")
+            box.setInformativeText("받은 실행 파일을 더블클릭하면 기존 퇴근 러너를 업데이트하고 다시 실행합니다.")
             download = box.addButton("새 실행 파일 받기", QMessageBox.ButtonRole.ActionRole)
         box.exec()
         selected = box.clickedButton()
@@ -1583,14 +1736,30 @@ def main():
     apply_readable_palette(app)
     app.setWindowIcon(app_icon())
     app.setQuitOnLastWindowClosed(False)
-    lock_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation)
-    os.makedirs(lock_dir, exist_ok=True)
-    lock = QLockFile(os.path.join(lock_dir, "ClockOutRunner.lock"))
+    target = installed_path()
+    packaged = getattr(sys, "frozen", False)
+    if packaged and Path(sys.executable).resolve() != target.resolve():
+        try:
+            install_download(Path(sys.executable), target)
+        except OSError as exc:
+            QMessageBox.warning(None, "설치 오류", f"퇴근 러너를 설치하거나 업데이트할 수 없습니다.\n{exc}")
+            return 1
+        return 0
+    lock = runner_lock()
     if not lock.tryLock(0):
         if "--background" not in sys.argv:
             QMessageBox.information(None, APP_NAME, "이미 실행 중입니다. 작업표시줄 오른쪽의 트레이 아이콘을 눌러 설정을 열 수 있습니다.")
         return 0
     controller = Controller(app)
+    listen_for_commands(app, controller, target)
+    if packaged:
+        controller.config.setValue("installed_version", VERSION_TEXT)
+        controller.config.sync()
+        if "--after-install" in sys.argv and startup_enabled():
+            try:
+                set_startup(True)
+            except OSError:
+                QMessageBox.warning(None, APP_NAME, "설치가 끝났습니다. Windows 로그인 시 자동 실행은 설정에서 다시 저장해 주세요.")
     if "--background" not in sys.argv:
         controller.show_settings()
     return app.exec()
