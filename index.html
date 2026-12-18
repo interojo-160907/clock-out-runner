@@ -26,7 +26,7 @@
   <main>
     <section class="hero shell" aria-labelledby="hero-title">
       <h1 id="hero-title">한 바퀴 돌면,<br><span>퇴근.</span></h1>
-      <p>화면 가장자리를 달리는 작은 러너.<br>한 바퀴가 끝나면 오늘도 퇴근입니다.</p>
+      <p>수영하고, 자전거로 벽을 오르고, 달리고, 낙하산으로 착지.<br>모니터 한 바퀴가 끝나면 오늘도 퇴근입니다.</p>
       <div class="hero-actions">
         <a class="button primary" href="https://github.com/interojo-160907/clock-out-runner/releases/latest/download/ClockOutRunner.exe">
           <span class="window-mark" aria-hidden="true"></span>Windows 다운로드
@@ -44,15 +44,20 @@
         <img class="landscape" src="assets/sunset.webp" width="1774" height="887" alt="">
         <div class="track" aria-hidden="true"></div>
         <button class="demo-runner" type="button" aria-label="러너의 남은 시간 보기" aria-controls="demo-bubble">
-          <img src="assets/swim-a.png" width="42" height="42" alt="">
+          <img src="assets/warmup.png" width="42" height="42" alt="">
         </button>
         <span class="demo-bubble" id="demo-bubble" role="status">퇴근까지 한 바퀴!</span>
       </div>
       <div class="demo-controls">
         <button class="button primary demo-play" type="button"><span class="play-mark" aria-hidden="true"></span><span class="play-label">한 바퀴 재생</span></button>
-        <label class="demo-speed">재생 속도 <input type="range" id="speed" min="1" max="3" step="0.5" value="1" aria-valuetext="1배"></label>
-        <span class="demo-clock" aria-label="예시 근무 시각">09:00 출근</span>
+        <span class="demo-clock" aria-label="예시 근무 시각">08:30 준비운동</span>
       </div>
+      <ol class="course-guide" aria-label="코스 진행 순서">
+        <li><img src="assets/swim-a.png" width="32" height="32" alt=""><span><strong>아래쪽 · 수영</strong><small>왼쪽 아래에서 몸을 풀고 다이빙해 오른쪽으로 헤엄쳐요.</small></span></li>
+        <li><img src="assets/cycle-a.png" width="32" height="32" alt=""><span><strong>오른쪽 · 사이클</strong><small>헬멧을 쓰고 앞바퀴를 위로 향한 채 벽을 올라가요.</small></span></li>
+        <li><img class="faces-left" src="assets/stride-a.png" width="32" height="32" alt=""><span><strong>위쪽 · 달리기</strong><small>오른쪽 위에서 러닝화를 신고 왼쪽으로 달려요.</small></span></li>
+        <li><img src="assets/chute-a.png" width="32" height="32" alt=""><span><strong>왼쪽 · 낙하산</strong><small>낙하산을 메고 내려와 출발점에 착지하면 퇴근이에요.</small></span></li>
+      </ol>
     </section>
 
     <section class="settings shell" aria-labelledby="settings-title">
@@ -62,7 +67,8 @@
         <dl>
           <div><dt>출퇴근과 휴식</dt><dd>일별 적용으로 매일 같은 일정을 쓰거나, 주별 적용에서 월~일 중 다른 요일만 수정하세요. 출퇴근 시간과 휴식 시간, 휴무를 바꿀 수 있습니다.</dd></div>
           <div><dt>모니터와 러너 설정</dt><dd>달릴 화면을 고르고, 색상 네 가지와 크기 세 단계 중 원하는 조합을 선택하세요.</dd></div>
-          <div><dt>러너와 상호작용</dt><dd>클릭하면 퇴근과 다음 휴식까지 남은 시간이 보입니다. 골인 연출을 켜면 실제 화면이 조각으로 떨어지고, 잠시 뒤 원래 화면이 서서히 돌아옵니다.</dd></div>
+          <div><dt>러너와 상호작용</dt><dd>클릭하면 퇴근과 다음 휴식까지 남은 시간이 보입니다. 잡았다 놓으면 수영은 다시 다이빙하고, 사이클은 자전거를 세워 타고, 낙하산은 줄에 당겨지듯 복귀합니다.</dd></div>
+          <div><dt>골인 연출</dt><dd>설정에서 화면 깨짐 효과를 켜면 착지할 때 화면 조각이 떨어졌다가 원래 화면이 서서히 돌아옵니다.</dd></div>
         </dl>
       </div>
       <figure class="settings-shot">
