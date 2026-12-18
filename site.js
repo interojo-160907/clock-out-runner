@@ -8,8 +8,10 @@ const playLabel = playback.querySelector('.play-label');
 const speed = document.querySelector('#speed');
 const clock = document.querySelector('.demo-clock');
 const frames = {
-  first: 'assets/stride-a.png',
-  second: 'assets/stride-b.png',
+  swim: ['assets/swim-a.png', 'assets/swim-b.png'],
+  cycle: ['assets/cycle-a.png', 'assets/cycle-b.png'],
+  run: ['assets/stride-a.png', 'assets/stride-b.png'],
+  chute: ['assets/chute-a.png', 'assets/chute-b.png'],
   rest: 'assets/rest.png',
   done: 'assets/finish.png',
 };
@@ -26,16 +28,16 @@ let previousTick;
 let animationFrame;
 let bubbleMode = 'intro';
 
-Object.values(frames).forEach((src) => { new Image().src = src; });
+Object.values(frames).flat().forEach((src) => { new Image().src = src; });
 
 function screenPosition(progress, width, height) {
   let remaining = progress * (2 * width + 2 * height);
-  if (remaining < width) return [remaining, height, 'right'];
+  if (remaining < width) return [remaining, height, 'swim'];
   remaining -= width;
-  if (remaining < height) return [width, height - remaining, 'right'];
+  if (remaining < height) return [width, height - remaining, 'cycle'];
   remaining -= height;
-  if (remaining < width) return [width - remaining, 0, 'left'];
-  return [0, Math.min(height, remaining - width), 'left'];
+  if (remaining < width) return [width - remaining, 0, 'run'];
+  return [0, Math.min(height, remaining - width), 'chute'];
 }
 
 function render() {
@@ -43,15 +45,16 @@ function render() {
   const activeMinutes = Math.min(dayMinutes, REST_START) + Math.max(0, dayMinutes - REST_END);
   const rest = dayMinutes >= REST_START && dayMinutes < REST_END;
   const done = elapsed >= LAP_DURATION;
-  const [routeX, routeY, facing] = screenPosition(activeMinutes / ACTIVE_MINUTES, track.clientWidth, track.clientHeight);
+  const [routeX, routeY, sport] = screenPosition(activeMinutes / ACTIVE_MINUTES, track.clientWidth, track.clientHeight);
   const x = track.offsetLeft + 1 + routeX;
   const y = track.offsetTop + 1 + routeY;
-  const frame = done ? frames.done : rest ? frames.rest : Math.floor(elapsed / 115) % 2 ? frames.second : frames.first;
+  const cadence = sport === 'chute' ? 650 : 135;
+  const frame = done ? frames.done : rest ? frames.rest : frames[sport][Math.floor(elapsed / cadence) % 2];
   runner.style.left = `${x}px`;
   runner.style.top = `${y}px`;
   runner.style.bottom = 'auto';
   runner.style.transform = 'translate(-50%, -50%)';
-  runner.dataset.facing = facing;
+  runner.dataset.facing = sport === 'run' && !rest && !done ? 'left' : 'right';
   if (sprite.getAttribute('src') !== frame) sprite.src = frame;
 
   const minutes = Math.floor(START + dayMinutes);

@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "퇴근 러너"
-APP_VERSION = (1, 1, 9)
+APP_VERSION = (1, 2, 0)
 VERSION_TEXT = ".".join(map(str, APP_VERSION))
 RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
 RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
@@ -41,6 +41,8 @@ RUNNER_SIZE = 24
 WARMUP_MINUTES = 30
 ANNOUNCEMENT_SECONDS = 4
 OVERLAY_RAISE_INTERVAL = 0.5
+SPORTS = {"bottom": "swim", "right": "cycle", "top": "run", "left": "chute"}
+CORNER_ACTIONS = {("bottom", "right"): "helmet", ("right", "top"): "shoes", ("top", "left"): "harness"}
 RUNNER_SIZES = {"small": 18, "medium": RUNNER_SIZE, "large": 32}
 RUNNER_COLORS = {
     "black": ("검정", "#17191d", "#dce4ed"),
@@ -537,11 +539,14 @@ def draw_runner(painter, phase=0, direction=1, pose="run", color="black"):
             ((12, 10), (11 + 4 * swing, 13), (13 + 4 * swing, 12)),
         )
 
-    # Draw the faint outline first, so the silhouette stays solid at the joints.
+    draw_silhouette(painter, head, paths, color)
+
+
+def draw_silhouette(painter, head, paths, color, radius=3):
     _, fill, edge = RUNNER_COLORS[color]
-    for paint_color, width, radius in (
-        (QColor(edge), 3.5, 3.5),
-        (QColor(fill), 2.5, 3),
+    for paint_color, width, head_radius in (
+        (QColor(edge), 3.5, radius + 0.5),
+        (QColor(fill), 2.5, radius),
     ):
         painter.setPen(QPen(paint_color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         for points in paths:
@@ -549,7 +554,124 @@ def draw_runner(painter, phase=0, direction=1, pose="run", color="black"):
                 painter.drawLine(QPointF(*start), QPointF(*end))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(paint_color)
-        painter.drawEllipse(head, radius, radius)
+        painter.drawEllipse(head, head_radius, head_radius)
+
+
+def draw_sport(painter, sport, phase, color, dragging=False, landing=0, bike_lean=0, rider=True):
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    _, fill, edge = RUNNER_COLORS[color]
+    wave = math.sin(phase)
+    if sport == "swim":
+        arm = 4 * wave
+        head = QPointF(18, 12 if not dragging else 9)
+        body = (
+            ((6, 14), (13, 13), (16, head.y() + 1)),
+            ((12, 13), (11 + arm, 7), (16 + arm, 8)),
+            ((6, 14), (3, 13 + wave * 2), (1.8, 14 - wave * 2)),
+        )
+        draw_silhouette(painter, head, body, color, 2.5)
+        if dragging:
+            painter.setPen(QPen(QColor(edge), 0.8))
+            painter.setBrush(QColor(fill))
+            painter.drawEllipse(QPointF(7 - wave, 18 + wave), 1.05, 1.05)
+            painter.drawEllipse(QPointF(18 + wave, 19 - wave), 0.85, 0.85)
+            return
+        water = QPainterPath(QPointF(1.7, 18))
+        ripple = wave * 0.6
+        water.quadTo(5, 15.8 + ripple, 8, 18)
+        water.quadTo(11, 20.2 - ripple, 14, 18)
+        water.quadTo(17, 15.8 + ripple, 22, 18)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for stroke, width in ((edge, 2.4), (fill, 1.35)):
+            painter.setPen(QPen(QColor(stroke), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(water)
+    elif sport == "cycle":
+        painter.translate(12, 12)
+        painter.rotate(-90 + bike_lean)
+        painter.translate(-12, -12)
+        rear, front = QPointF(5, 16.6), QPointF(19, 16.6)
+        frame = QPainterPath(rear)
+        for point in (QPointF(10, 10.5), QPointF(13.2, 16.6), rear, QPointF(17, 10), front):
+            frame.lineTo(point)
+        frame.moveTo(17, 10)
+        frame.lineTo(19, 9.5)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for stroke, width in ((edge, 2.5), (fill, 1.5)):
+            painter.setPen(QPen(QColor(stroke), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawEllipse(rear, 3.7, 3.7)
+            painter.drawEllipse(front, 3.7, 3.7)
+            painter.drawPath(frame)
+        if not rider:
+            return
+        crank = (13 + 2 * math.cos(phase), 15.2 + 2 * wave)
+        draw_silhouette(painter, QPointF(15.6, 5.4),
+                        (((14.5, 8), (9.5, 10.2)), ((14, 8.3), (17, 11), (19, 9.5)),
+                         ((9.5, 10.2), (13 + wave, 11 + wave * 2), crank)), color, 2.2)
+    elif sport == "chute":
+        sway = wave * (2.6 if dragging else 1.35)
+        center = 12 + sway
+        spread = max(0.12, 1 - landing)
+        left, right = 12 - 9 * spread, 12 + 9 * spread
+        cap_y = 3 + 10 * landing
+        canopy = QPainterPath(QPointF(left, cap_y + 5))
+        canopy.cubicTo(left + 1, cap_y - 2.4, right - 1, cap_y - 2.4, right, cap_y + 5)
+        canopy.quadTo(12 + 4 * spread, cap_y + 3.3, 12, cap_y + 5.2)
+        canopy.quadTo(12 - 4 * spread, cap_y + 3.3, left, cap_y + 5)
+        strings = QPainterPath(QPointF(left, cap_y + 4.5))
+        strings.lineTo(center - 2.4, 14.6)
+        strings.moveTo(right, cap_y + 4.5)
+        strings.lineTo(center + 2.4, 14.6)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(edge), 2))
+        painter.drawPath(strings)
+        painter.setPen(QPen(QColor(fill), 1.05))
+        painter.drawPath(strings)
+        painter.setPen(QPen(QColor(edge), 1))
+        painter.setBrush(QColor(fill))
+        painter.drawPath(canopy)
+        draw_silhouette(painter, QPointF(center, 12.4),
+                        (((center - 2.5, 14.3), (center, 17), (center + 2.5, 14.3)),
+                         ((center, 15.5), (center, 19)),
+                         ((center, 18.8), (center - 2.7, 21.1), (center - 2.3, 22)),
+                         ((center, 18.8), (center + 3, 20.5 + wave), (center + 3.5, 22))), color, 1.9)
+    else:
+        draw_runner(painter, phase, -1, "drag" if dragging else "run", color)
+
+
+def draw_corner(painter, name, phase, progress, color):
+    beat = math.sin(phase) * 0.8
+    if name == "landing":
+        draw_sport(painter, "chute", phase, color, landing=progress)
+        return
+    if name == "mount":
+        draw_sport(painter, "cycle", phase, color, bike_lean=72 * max(0, 1 - 2 * progress),
+                   rider=progress >= 0.5)
+        return
+    if name == "dive":
+        painter.translate(12, 12)
+        painter.rotate(-22 + 51 * progress)
+        painter.translate(-12, -12)
+        draw_silhouette(painter, QPointF(16, 11),
+                        (((3, 13), (9, 12), (13, 11)), ((12, 11), (17, 8.7), (22, 9)),
+                         ((3, 15), (8, 14), (10, 12))), color, 2.4)
+    elif name == "helmet":
+        draw_silhouette(painter, QPointF(12, 6),
+                        (((12, 10), (12, 17)), ((12, 12), (6, 10), (8, 5 + beat)),
+                         ((12, 12), (18, 10), (16, 5 + beat)), ((7, 20), (12, 17), (17, 20))), color, 3.3)
+    elif name == "shoes":
+        draw_silhouette(painter, QPointF(12, 6),
+                        (((11, 9), (8, 15)), ((8, 15), (5, 19), (10, 20)),
+                         ((8, 15), (16, 14), (16, 20), (20, 20)),
+                         ((11, 10), (14, 14), (16, 18 + beat))), color, 2.8)
+    else:
+        draw_silhouette(painter, QPointF(12, 5),
+                        (((12, 9), (12, 15)), ((12, 15), (8, 20)),
+                         ((12, 15), (16, 20)), ((12, 10), (7, 12), (10, 13 + beat)),
+                         ((12, 10), (17, 12), (14, 13 + beat))), color, 2.6)
+        _, fill, edge = RUNNER_COLORS[color]
+        painter.setBrush(QColor(fill))
+        painter.setPen(QPen(QColor(edge), 0.9))
+        painter.drawRoundedRect(QRectF(9, 9.5, 6, 6), 1, 1)
 
 
 def app_icon(color="black"):
@@ -841,6 +963,64 @@ class FinishEffect(QWidget):
         painter.end()
 
 
+class ReturnTether(QWidget):
+    def __init__(self):
+        super().__init__(None, OVERLAY_FLAGS | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.start = self.end = QPointF()
+        self.color = "black"
+
+    def display(self, anchor, carried, color):
+        bounds = QRectF(QPointF(anchor), QPointF(carried)).normalized().adjusted(-5, -5, 5, 15)
+        area = bounds.toAlignedRect()
+        self.start = QPointF(anchor - area.topLeft())
+        self.end = QPointF(carried - area.topLeft())
+        self.color = color
+        self.setGeometry(area)
+        if not self.isVisible():
+            self.show()
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _, fill, edge = RUNNER_COLORS[self.color]
+        path = QPainterPath(self.start)
+        middle = (self.start + self.end) / 2 + QPointF(0, 9)
+        path.quadTo(middle, self.end)
+        for value, width in ((edge, 2.2), (fill, 1.05)):
+            painter.setPen(QPen(QColor(value), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(path)
+        painter.end()
+
+
+class DroppedBike(QWidget):
+    def __init__(self):
+        super().__init__(None, OVERLAY_FLAGS | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.size_px = RUNNER_SIZE
+        self.color = "black"
+
+    def display(self, position, size_px, color):
+        self.size_px = size_px
+        self.color = color
+        self.setFixedSize(size_px + 12, size_px + 12)
+        self.move(position)
+        if not self.isVisible():
+            self.show()
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.translate(6, 6)
+        scale = self.size_px / RUNNER_SIZE
+        painter.scale(scale, scale)
+        draw_sport(painter, "cycle", 0, self.color, bike_lean=73, rider=False)
+        painter.end()
+
+
 class Runner(QWidget):
     def __init__(self):
         super().__init__(None, OVERLAY_FLAGS)
@@ -851,7 +1031,15 @@ class Runner(QWidget):
         self.sprite_color = "black"
         self.phase, self.direction, self.pose = 0, 1, "run"
         self.edge = "bottom"
+        self.sport = "swim"
+        self.held_sport = "swim"
+        self.drag_anchor = None
+        self.previous_course = None
+        self.corner = None
+        self.corner_progress = 0
         self.popup = CountdownBubble()
+        self.tether = ReturnTether()
+        self.dropped_bike = DroppedBike()
         self.press_origin = None
         self.grab_offset = QPoint()
         self.dragging = False
@@ -875,6 +1063,8 @@ class Runner(QWidget):
         x, y, direction, self.edge = perimeter(progress, width, height)
         self.route_target = QPoint(area.x() + round(x), area.y() + round(y))
         position = self.route_target
+        self.sport = SPORTS[self.edge]
+        self.update_corner(area, progress, pose, ticks)
         if self.press_origin is None:
             if self.rejoin is not None:
                 origin, started, duration = self.rejoin
@@ -882,15 +1072,27 @@ class Runner(QWidget):
                 if ratio < 1:
                     delta = self.route_target - origin
                     position = origin + delta * (ratio * (2 - ratio))
+                    if self.held_sport == "chute":
+                        position += QPoint(0, -round(28 * math.sin(math.pi * ratio)))
                     direction = 1 if delta.x() >= 0 else -1
                     pose = "run"
+                    self.sport = "run" if self.held_sport in ("cycle", "run") else self.held_sport
                 else:
                     self.rejoin = None
+                    action = {("swim", "swim"): "dive", ("cycle", "cycle"): "mount"}.get((self.held_sport, self.sport))
+                    if action:
+                        self.corner = (action, ticks, self.route_target, 0.62)
+                        self.corner_progress = 0
+            if self.corner is not None:
+                position = self.corner[2]
             self.direction = direction
             self.move(position)
         elif self.dragging:
             pose = "drag"
-        self.phase = ticks * {"drag": 19, "run": 12, "warmup": 4}.get(pose, 8)
+            self.sport = "run" if self.held_sport == "cycle" else self.held_sport
+        pace = {"swim": 10, "cycle": 15, "run": 12, "chute": 3.6}[self.sport]
+        self.phase = ticks * (pace * 1.45 if pose == "drag" else pace if pose == "run"
+                              else 4 if pose == "warmup" else 8)
         self.pose = pose
         self.sprite_color = sprite_color
         self.remaining_text = remaining_text
@@ -898,6 +1100,7 @@ class Runner(QWidget):
         if not self.isVisible():
             self.show()
             self.next_raise_at = ticks
+        self.update_drag_art()
         self.update()
         if automatic_text and automatic_text != self.automatic_text:
             self.popup_until = 0
@@ -915,6 +1118,48 @@ class Runner(QWidget):
                 self.popup.raise_()
             self.next_raise_at = ticks + OVERLAY_RAISE_INTERVAL
 
+    def update_drag_art(self):
+        moving = self.dragging or self.rejoin is not None
+        if moving and self.held_sport == "chute":
+            anchor = self.route_target + QPoint(self.width() // 2, self.height() // 2)
+            carried = self.geometry().center()
+            self.tether.display(anchor, carried, self.sprite_color)
+        else:
+            self.tether.hide()
+        if moving and self.held_sport == "cycle" and self.drag_anchor is not None:
+            self.dropped_bike.display(self.drag_anchor, self.sprite_size, self.sprite_color)
+        else:
+            self.dropped_bike.hide()
+
+    def update_corner(self, area, progress, pose, ticks):
+        previous = self.previous_course
+        self.previous_course = (QRectF(area), self.edge, progress, pose, ticks)
+        if self.press_origin is not None or self.rejoin is not None or pose in ("rest", "warmup"):
+            self.corner = None
+            return
+        if self.corner:
+            started = self.corner[1]
+            self.corner_progress = (ticks - started) / self.corner[3]
+            if not 0 <= self.corner_progress < 1 or previous[0] != area:
+                self.corner = None
+        if pose == "finish" and (previous is None or previous[3] != "finish"):
+            self.corner = ("landing", ticks, self.route_target, 0.7)
+            self.corner_progress = 0
+        elif pose == "run" and previous is not None:
+            old_area, old_edge, old_progress, old_pose, last_tick = previous
+            if old_area != area or not 0 <= ticks - last_tick < 1.2:
+                return
+            if self.edge == "bottom" and progress < 0.08 and (old_pose == "warmup" or old_progress > 0.88):
+                action = "dive"
+            elif old_pose == "run" and 0 <= progress - old_progress < 0.08:
+                action = CORNER_ACTIONS.get((old_edge, self.edge))
+            else:
+                action = None
+            if action:
+                duration = 0.52 if abs(progress - old_progress) > 0.004 else 0.95
+                self.corner = (action, ticks, self.route_target, duration)
+                self.corner_progress = 0
+
     def show_popup(self, text=None):
         area = self.screen_area
         text = self.remaining_text if text is None else text
@@ -929,6 +1174,9 @@ class Runner(QWidget):
             return super().mousePressEvent(event)
         self.press_origin = event.globalPosition().toPoint()
         self.grab_offset = self.press_origin - self.pos()
+        self.held_sport = self.sport
+        self.drag_anchor = None
+        self.corner = None
         self.dragging = False
         self.popup_until = 0
         self.popup.hide()
@@ -939,6 +1187,8 @@ class Runner(QWidget):
             return super().mouseMoveEvent(event)
         point = event.globalPosition().toPoint()
         if self.dragging or (point - self.press_origin).manhattanLength() >= QApplication.startDragDistance():
+            if not self.dragging:
+                self.drag_anchor = self.pos()
             self.dragging = True
             self.rejoin = None
             self.move(point - self.grab_offset)
@@ -961,9 +1211,13 @@ class Runner(QWidget):
 
     def hideEvent(self, event):
         self.popup.hide()
+        self.tether.hide()
+        self.dropped_bike.hide()
         self.press_origin = None
         self.dragging = False
         self.rejoin = None
+        self.previous_course = None
+        self.corner = None
         self.popup_until = 0
         self.automatic_text = ""
         super().hideEvent(event)
@@ -976,7 +1230,12 @@ class Runner(QWidget):
         painter.translate(6, 6)
         scale = self.sprite_size / RUNNER_SIZE
         painter.scale(scale, scale)
-        draw_runner(painter, self.phase, self.direction, self.pose, self.sprite_color)
+        if self.corner:
+            draw_corner(painter, self.corner[0], self.phase, self.corner_progress, self.sprite_color)
+        elif self.pose in ("run", "drag") and self.sport != "run":
+            draw_sport(painter, self.sport, self.phase, self.sprite_color, self.pose == "drag")
+        else:
+            draw_runner(painter, self.phase, self.direction, self.pose, self.sprite_color)
         painter.end()
 
 
