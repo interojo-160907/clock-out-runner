@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import random
 import re
 import subprocess
 import sys
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as clock_time, timedelta
 
 from PySide6.QtCore import QLockFile, QPoint, QPointF, QRectF, QSettings, QStandardPaths, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "퇴근 러너"
-APP_VERSION = (1, 1, 5)
+APP_VERSION = (1, 1, 6)
 VERSION_TEXT = ".".join(map(str, APP_VERSION))
 RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
 RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
@@ -386,6 +387,97 @@ class CountdownBubble(QWidget):
         painter.end()
 
 
+class FinishEffect(QWidget):
+    DURATION = 1.55
+    CRACK_TIME = 0.43
+
+    def __init__(self):
+        super().__init__(None, OVERLAY_FLAGS | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.timer.setInterval(16)
+        self.timer.timeout.connect(self.advance)
+        self.started = 0
+        self.elapsed = 0
+        self.rays = []
+        self.shards = []
+
+    def play(self, screen):
+        rng = random.Random(17)
+        impact = QPointF(0.49, 0.43)
+        self.rays = []
+        for index in range(15):
+            angle = 2 * math.pi * index / 15 + rng.uniform(-0.12, 0.12)
+            direction = QPointF(math.cos(angle), math.sin(angle))
+            ray = [impact]
+            for radius in (0.075, 0.17, 0.32, rng.uniform(0.57, 0.82)):
+                wobble = QPointF(-direction.y(), direction.x()) * rng.uniform(-0.035, 0.035)
+                ray.append(impact + direction * radius + wobble)
+            self.rays.append(ray)
+        self.shards = []
+        for left, right in zip(self.rays, self.rays[1:] + self.rays[:1]):
+            for level in range(4):
+                polygon = QPolygonF([left[level], left[level + 1], right[level + 1], right[level]])
+                center = polygon.boundingRect().center()
+                self.shards.append((polygon, center, rng.uniform(-50, 50), rng.uniform(0.3, 0.9)))
+        self.setGeometry(screen.geometry())
+        self.elapsed = 0
+        self.started = time.monotonic()
+        self.show()
+        self.raise_()
+        self.update()
+        self.timer.start()
+
+    def advance(self):
+        self.elapsed = time.monotonic() - self.started
+        if self.elapsed >= self.DURATION:
+            self.timer.stop()
+            self.hide()
+        else:
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(self.width(), self.height())
+        if self.elapsed < self.CRACK_TIME:
+            growth = min(4.0, self.elapsed * 14)
+            cracks = QPainterPath()
+            for ray in self.rays:
+                cracks.moveTo(ray[0])
+                for index, point in enumerate(ray[1:]):
+                    fraction = min(1.0, max(0.0, growth - index))
+                    cracks.lineTo(ray[index] + (point - ray[index]) * fraction)
+            for level in range(1, 4):
+                if growth >= level:
+                    for left, right in zip(self.rays, self.rays[1:] + self.rays[:1]):
+                        cracks.moveTo(left[level])
+                        cracks.lineTo(right[level])
+            for color, width in ((QColor(21, 39, 67, 180), 3), (QColor(229, 248, 255, 210), 1.2)):
+                pen = QPen(color, width)
+                pen.setCosmetic(True)
+                painter.setPen(pen)
+                painter.drawPath(cracks)
+        else:
+            fall = (self.elapsed - self.CRACK_TIME) / (self.DURATION - self.CRACK_TIME)
+            pen = QPen(QColor(224, 248, 255, 180), 1.15)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(QColor(153, 210, 240, 45))
+            painter.setOpacity(1 - fall)
+            for polygon, center, tilt, drop in self.shards:
+                painter.save()
+                painter.translate(center.x() + (center.x() - 0.49) * fall * 0.65,
+                                  center.y() + drop * fall * fall)
+                painter.rotate(tilt * fall)
+                painter.translate(-center)
+                painter.drawPolygon(polygon)
+                painter.restore()
+        painter.end()
+
+
 class Runner(QWidget):
     def __init__(self):
         super().__init__(None, OVERLAY_FLAGS)
@@ -624,6 +716,7 @@ class SettingsDialog(QDialog):
         preview = QPushButton("한 바퀴 미리보기")
         preview.clicked.connect(lambda: controller.preview(
             self.screens.currentData(), self.sizes.currentData(), self.colors.currentData(),
+            self.finish_effect.isChecked(),
         ))
         hero_layout.addWidget(preview)
         layout.addWidget(hero)
@@ -735,6 +828,9 @@ class SettingsDialog(QDialog):
         rest_layout.addLayout(actions)
         layout.addWidget(rest_card, 1)
 
+        self.finish_effect = QCheckBox("퇴근할 때 화면 깨짐 효과")
+        self.finish_effect.setChecked(controller.finish_effect_enabled)
+        layout.addWidget(self.finish_effect)
         self.autostart = QCheckBox("Windows에 로그인하면 자동으로 실행")
         self.autostart.setChecked(startup_enabled())
         self.error = QLabel()
@@ -809,7 +905,8 @@ class SettingsDialog(QDialog):
                 schedule.overtime_minutes(end)
                 overtime = Overtime(self.overtime_date, end)
             self.controller.save(schedule, self.screens.currentData(), self.autostart.isChecked(),
-                                 self.sizes.currentData(), self.colors.currentData(), overtime)
+                                 self.sizes.currentData(), self.colors.currentData(), overtime,
+                                 self.finish_effect.isChecked())
         except (ValueError, OSError) as exc:
             self.error.setText(str(exc))
             self.error.show()
@@ -831,11 +928,16 @@ class Controller:
         self.load_schedule()
         self.load_overtime()
         self.runner = Runner()
+        self.finish_effect = FinishEffect()
+        self.finish_effect_enabled = self.config.value("finish_effect", False, bool)
+        self.last_finish = None
         self.dialog = None
         self.preview_start = None
         self.preview_monitor = ""
         self.preview_size = self.runner_size
         self.preview_color = self.runner_color
+        self.preview_finish_effect = False
+        self.preview_finished = False
 
         self.tray = QSystemTrayIcon(application.windowIcon(), application)
         self.update_network = QNetworkAccessManager(application)
@@ -932,7 +1034,8 @@ class Controller:
         except (TypeError, ValueError):
             self.overtime = None
 
-    def save(self, schedule, monitor, autostart, runner_size, runner_color, overtime=None):
+    def save(self, schedule, monitor, autostart, runner_size, runner_color, overtime=None,
+             finish_effect=False):
         if autostart != startup_enabled():
             set_startup(autostart)
         self.config.setValue("schedule", json.dumps([
@@ -941,6 +1044,7 @@ class Controller:
         self.config.setValue("monitor", monitor)
         self.config.setValue("runner_size", runner_size)
         self.config.setValue("runner_color", runner_color)
+        self.config.setValue("finish_effect", finish_effect)
         if overtime is None:
             self.config.remove("overtime")
         else:
@@ -952,6 +1056,7 @@ class Controller:
         self.overtime = overtime
         self.runner_size = runner_size
         self.runner_color = runner_color
+        self.finish_effect_enabled = finish_effect
         self.tick()
 
     def show_settings(self):
@@ -974,10 +1079,12 @@ class Controller:
         return next((screen for screen in self.application.screens() if monitor and screen_id(screen) == monitor),
                     self.application.primaryScreen())
 
-    def preview(self, monitor, runner_size=None, runner_color=None):
+    def preview(self, monitor, runner_size=None, runner_color=None, finish_effect=None):
         self.preview_monitor = monitor
         self.preview_size = runner_size or self.runner_size
         self.preview_color = runner_color or self.runner_color
+        self.preview_finish_effect = self.finish_effect_enabled if finish_effect is None else finish_effect
+        self.preview_finished = False
         self.preview_start = time.monotonic()
         self.tick()
 
@@ -996,12 +1103,20 @@ class Controller:
             screen = self.screen(self.preview_monitor)
             if elapsed < 12 and screen is not None:
                 progress, pose, click_text, automatic_text = preview_pose(elapsed)
+                if pose == "finish" and not self.preview_finished:
+                    self.preview_finished = True
+                    if self.preview_finish_effect:
+                        self.finish_effect.play(screen)
                 self.runner.display(screen, progress, pose, ticks, RUNNER_SIZES[self.preview_size],
                                     click_text, self.preview_color, automatic_text)
                 return
             self.preview_start = None
         screen = self.screen(self.monitor)
         if screen is not None and state is not None:
+            if state.pose == "finish" and state.since != self.last_finish:
+                self.last_finish = state.since
+                if self.finish_effect_enabled:
+                    self.finish_effect.play(screen)
             self.runner.display(screen, state.progress, state.pose, ticks, RUNNER_SIZES[self.runner_size],
                                 state.click_text, self.runner_color, state.announcement_at(now))
         else:
