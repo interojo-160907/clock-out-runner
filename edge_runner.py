@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 
 APP_NAME = "퇴근 러너"
-APP_VERSION = (1, 1, 4)
+APP_VERSION = (1, 1, 5)
 VERSION_TEXT = ".".join(map(str, APP_VERSION))
 RELEASE_REPOSITORY = "interojo-160907/clock-out-runner"
 RELEASES_URL = f"https://github.com/{RELEASE_REPOSITORY}/releases"
@@ -32,6 +32,7 @@ RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUNNER_SIZE = 24
 WARMUP_MINUTES = 30
 ANNOUNCEMENT_SECONDS = 4
+OVERLAY_RAISE_INTERVAL = 0.5
 RUNNER_SIZES = {"small": 18, "medium": RUNNER_SIZE, "large": 32}
 RUNNER_COLORS = {
     "black": ("검정", "#17191d", "#dce4ed"),
@@ -405,6 +406,7 @@ class Runner(QWidget):
         self.automatic_text = ""
         self.remaining_text = ""
         self.screen_area = None
+        self.next_raise_at = 0
 
     def display(self, screen, progress, pose, ticks, sprite_size=RUNNER_SIZE, remaining_text="",
                 sprite_color="black", automatic_text=""):
@@ -440,6 +442,7 @@ class Runner(QWidget):
         self.screen_area = area
         if not self.isVisible():
             self.show()
+            self.next_raise_at = ticks
         self.update()
         if automatic_text and automatic_text != self.automatic_text:
             self.popup_until = 0
@@ -450,6 +453,12 @@ class Runner(QWidget):
             self.show_popup(automatic_text)
         else:
             self.popup.hide()
+        if ticks >= self.next_raise_at:
+            # Another always-on-top window can move ahead of ours without clearing the Qt flag.
+            self.raise_()
+            if self.popup.isVisible():
+                self.popup.raise_()
+            self.next_raise_at = ticks + OVERLAY_RAISE_INTERVAL
 
     def show_popup(self, text=None):
         area = self.screen_area
